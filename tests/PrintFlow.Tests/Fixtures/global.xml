@@ -1,0 +1,34 @@
+<f:PrintCapabilities xmlns:f="http://schemas.microsoft.com/windows/2003/08/printing/printschemaframework"
+ xmlns:psk="http://schemas.microsoft.com/windows/2003/08/printing/printschemakeywords"
+ xmlns:k="http://schemas.microsoft.com/windows/2003/08/printing/printschemakeywords" xmlns:ns0000="urn:example:printer">
+ <f:Feature name="k:PageMediaSize">
+  <f:Option name="ns0000:IndianLegal">
+   <f:ScoredProperty name="k:MediaSizeWidth"><f:Value>215000</f:Value></f:ScoredProperty>
+   <f:ScoredProperty name="k:MediaSizeHeight"><f:Value>345000</f:Value></f:ScoredProperty>
+  </f:Option>
+ <f:Option name="psk:NorthAmericaLegal">
+   <f:ScoredProperty name="k:MediaSizeWidth"><f:Value>215900</f:Value></f:ScoredProperty>
+   <f:ScoredProperty name="k:MediaSizeHeight"><f:Value>355600</f:Value></f:ScoredProperty>
+  </f:Option>
+ <f:Option name="k:ISOA4">
+   <f:ScoredProperty name="k:MediaSizeWidth"><f:Value>210000</f:Value></f:ScoredProperty>
+   <f:ScoredProperty name="k:MediaSizeHeight"><f:Value>297000</f:Value></f:ScoredProperty>
+  </f:Option>
+ </f:Feature>
+ <f:Feature name="k:PageOutputColor">
+  <f:Option name="k:Color"/><f:Option name="psk:Color"/>
+  <f:Option name="k:Grayscale"/>
+ </f:Feature>
+ <f:Feature name="k:JobDuplexAllDocumentsContiguously">
+  <f:Option name="k:OneSided"/><f:Option name="k:TwoSidedLongEdge"/><f:Option name="k:TwoSidedShortEdge"/>
+ </f:Feature>
+ <f:Feature name="k:JobCollateAllDocuments">
+  <f:Option name="psk:Collated"/><f:Option name="psk:Uncollated"/>
+ </f:Feature>
+ <f:Feature name="k:JobInputBin">
+  <f:Option name="ns0000:Tray1" constrained="k:None"/>
+  <f:Option name="ns0000:Tray2" constrained="k:DeviceSettings"/>
+  <f:Option name="ns0000:Tray3" constrained="psk:PrintTicketSettings"/>
+  <f:Option name="ns0000:Tray4" constrained="ns0000:ShopLock"/>
+ </f:Feature>
+</f:PrintCapabilities>
