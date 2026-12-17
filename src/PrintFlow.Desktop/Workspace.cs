@@ -28,7 +28,41 @@ public sealed partial class Workspace : ObservableObject, IDisposable
     private readonly string shop = Environment.GetEnvironmentVariable("PRINTFLOW_SHOP_ID") ?? "demo-shop";
     private QueueDetails? details;
     private QueueProfile? profile;
-    private ShopPolicy? policy;
+    private ShopPolicy? shopPolicy;
+    private readonly ShopPolicy localPolicy = StudentCatalog.DefaultPolicy();
+    private readonly Dictionary<OrderItem, (string Id, string Key)> studentItems = new();
+    private bool IsStudentOrder => Item != null && studentItems.ContainsKey(Item);
+    private ShopPolicy policy => IsStudentOrder ? localPolicy : shopPolicy ?? localPolicy;
+    [ObservableProperty] private string serverStatus = "Starting student API…";
+    public event Action<string, string, string, decimal?>? StudentStatusChanged;
+
+    public void Receive(Order incoming)
+    {
+        foreach (var file in incoming.Items)
+            studentItems[file] = (incoming.OrderId, file.FileKey);
+        Orders.Add(incoming);
+        Order ??= incoming;
+        Status = $"Received student order {incoming.TokenId}.";
+    }
+
+    private bool Report(OrderItem file, string state, decimal? amount = null)
+    {
+        if (!studentItems.TryGetValue(file, out var source)) return true;
+        try
+        {
+            StudentStatusChanged?.Invoke(source.Id, source.Key, state, amount);
+            return true;
+        }
+        catch (Exception e)
+        {
+            ServerStatus = $"Student status update failed · {e.Message}";
+            return false;
+        }
+    }
+
+    private void RefreshRateSource() => RateSource = IsStudentOrder
+        ? "Local student pricing · INR"
+        : shopPolicy != null ? $"Shop pricing · {shop}" : "Example INR rates until a shop policy is loaded.";
     private OperatorOverrides changes = new();
     private PriceBreakdown? quote;
     private bool populating;
@@ -113,7 +147,7 @@ public sealed partial class Workspace : ObservableObject, IDisposable
         snapshots.Clear();
         Indicators = Queues.Select(q => q + "   ·   Checking").ToArray();
         foreach (var queue in Queues)
-            _ = monitor.WatchAsync(queue, policy?.FirstPageSec ?? 60, policy?.PerPageSec ?? 30,
+            _ = monitor.WatchAsync(queue, policy.FirstPageSec, policy.PerPageSec,
             s => dispatcher.InvokeAsync(() => { if (!token.IsCancellationRequested) Display(s); }), token);
     }
 
@@ -164,6 +198,7 @@ public sealed partial class Workspace : ObservableObject, IDisposable
     partial void OnOrderChanged(Order? value) => Item = value?.Items.FirstOrDefault();
     partial void OnItemChanged(OrderItem? value)
     {
+        RefreshRateSource();
         changes = value == null ? new() : edits.GetValueOrDefault(value) ?? new();
         populating = true;
         Copies = changes.Copies?.ToString() ?? "";
@@ -232,7 +267,7 @@ public sealed partial class Workspace : ObservableObject, IDisposable
                 PageRange = string.IsNullOrWhiteSpace(Range) ? null : Range
             };
             edits[Item] = changes;
-            if (details == null || profile == null || policy == null)
+            if (details == null || profile == null)
                 return;
             var c = ConfigPrecedenceResolver.Resolve(details, profile, Item, changes);
             if (!initial.TryGetValue(Item, out var before))

@@ -8,6 +8,8 @@ public partial class MainWindow : Window
 {
     private readonly Workspace viewModel;
     private readonly System.Net.Http.HttpClient http = new();
+    private LocalOrderServer? server;
+
     public MainWindow()
     {
         InitializeComponent();
@@ -19,11 +21,35 @@ public partial class MainWindow : Window
             http.BaseAddress = url;
             api = new(http, pdf);
         }
-        viewModel = new(new WindowsPrinter(parser), new NativeDevModeService(), new Win32SpoolerMonitor(),
+        var printer = new WindowsPrinter(parser);
+        viewModel = new(printer, new NativeDevModeService(), new Win32SpoolerMonitor(),
         new JsonQueueProfileStore(), parser, pdf, api, () => new WindowInteropHelper(this).Handle,
         text => MessageBox.Show(this, text, "Confirm operation", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes);
         DataContext = viewModel;
-        Loaded += (_, _) => viewModel.RefreshCommand.Execute(null);
-        Closed += (_, _) => { viewModel.Dispose(); http.Dispose(); };
+        Loaded += (_, _) =>
+        {
+            if (server == null)
+            {
+                try
+                {
+                    var settings = LocalOrderOptions.Load();
+                    server = new(settings, printer.ActiveQueues, pdf);
+                    server.OrderReceived += order => Dispatcher.InvokeAsync(() => viewModel.Receive(order));
+                    viewModel.StudentStatusChanged += server.UpdateItem;
+                    server.StoppedUnexpectedly += reason => Dispatcher.InvokeAsync(() =>
+                        viewModel.ServerStatus = $"Student API offline · {reason}");
+                    server.Start();
+                    viewModel.ServerStatus = $"Student API online · {settings.Url}";
+                }
+                catch (Exception e) { viewModel.ServerStatus = $"Student API offline · {e.Message}"; }
+            }
+            viewModel.RefreshCommand.Execute(null);
+        };
+        Closed += (_, _) =>
+        {
+            if (server != null) server.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            viewModel.Dispose();
+            http.Dispose();
+        };
     }
 }

@@ -10,6 +10,27 @@ public sealed class WindowsPrinter(ICapabilityParser parser) : IPrinter
         using var queues = server.GetPrintQueues([EnumeratedPrintQueueTypes.Local, EnumeratedPrintQueueTypes.Connections]);
         return queues.Select(q => q.FullName).Distinct().Order().ToArray();
     }
+    public QueueDetails[] ActiveQueues()
+    {
+        using var server = new LocalPrintServer();
+        var active = new List<QueueDetails>();
+        foreach (var name in List())
+        {
+            try
+            {
+                using var queue = Open(server, name);
+                queue.Refresh();
+                if (queue.IsOffline || queue.IsPaused || queue.IsInError || queue.IsPendingDeletion) continue;
+                active.Add(new(name, Capabilities(queue), TicketSettings.Read(queue.UserPrintTicket ?? queue.DefaultPrintTicket)));
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Trace.TraceWarning("Cannot inspect queue {0}: {1}", name, ex.Message);
+            }
+        }
+        return active.ToArray();
+    }
+
     private PrinterCapabilities Capabilities(PrintQueue queue)
     {
         using var xml = queue.GetPrintCapabilitiesAsXml();

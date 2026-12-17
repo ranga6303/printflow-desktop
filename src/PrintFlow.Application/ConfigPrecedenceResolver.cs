@@ -23,8 +23,10 @@ public static class ConfigPrecedenceResolver
         if (!c.Colors.ContainsValue(color))
             throw new InvalidOperationException($"Printer cannot provide {color}.");
         var id = o.PaperSize ?? s.PaperSize ?? p.PaperSize ?? d.PaperSize;
-        var paper = c.Papers.SingleOrDefault(x => x.Key == id || x.Id == id || id == "A4" && x.Id == "ISOA4")
-        ?? throw new InvalidOperationException($"Paper {id} unavailable.");
+        var paper = (id is "A4" or "IndianLegal" or "NorthAmericaLegal"
+            ? c.Papers.Where(x => x.StudentId == id).OrderByDescending(x => x.Id == id).FirstOrDefault()
+            : c.Papers.SingleOrDefault(x => x.Key == id || x.Id == id))
+            ?? throw new InvalidOperationException($"Paper {id} unavailable.");
         var copies = o.Copies ?? s.Copies ?? p.Copies ?? d.Copies ?? 1;
         var n = o.PagesPerSheet ?? s.PagesPerSheet ?? p.PagesPerSheet ?? d.PagesPerSheet ?? 1;
         if (copies is < 1 or > 999 || n is not (1 or 2 or 4))

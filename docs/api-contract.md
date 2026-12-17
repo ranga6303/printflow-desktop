@@ -1,4 +1,28 @@
-# Shop API proposal
+# Local student API
+
+The desktop hosts three routes on `http://localhost:5050`. JSON uses camelCase.
+Only configured browser origins may make cross-origin requests. Local programs
+can connect without an Origin header. Treat order IDs as private lookup keys.
+
+- `GET /api/shops/{shopId}/capabilities` returns shopId, shopName, colorModes,
+  sides, paperSizes, pagesPerSheet and rates. Active Windows queues supply
+  supported combinations. Prices are INR per sheet. Software handles 1/2/4-up.
+- `POST /api/orders` takes multipart repeated `files` in item order and one
+  JSON `order` part with shopId and items. Each item has fileKey, fileName
+  and request (colorMode, sides, copies, paperSize, pageRange, pagesPerSheet,
+  orientation). Up to 20 PDFs and 64 MiB total, including up to 128 KiB of
+  metadata. The server checks extension, signature, PDF parsing, ranges and
+  queue support. A 201 response includes orderId, tokenId, status and items
+  with fileName and status. Uploads never initiate printing.
+- `GET /api/orders/{orderId}` returns the same fields plus createdAt, updatedAt
+  and numeric finalPrice in INR. Each file starts at its server quote and
+  takes the operator-approved price on confirmation. Status moves from
+  RECEIVED to PROCESSING on confirmation. Dispatch errors yield FAILED.
+  Only operator verification marks a file READY.
+
+Errors carry code and message. The listener has no operator or printer routes.
+
+# Remote shop API proposal
 
 Set PRINTFLOW_BASE_URL to the server origin and PRINTFLOW_SHOP_ID to the
 shop identifier. Use HTTPS outside development. The typed client is a stub.

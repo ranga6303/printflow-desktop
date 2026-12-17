@@ -37,13 +37,38 @@ Local mode uses the student UI's **example rates** for A4 and both Legal
 identifiers. Black and white costs ₹2 per sheet, color simplex ₹10 and
 color duplex ₹8. Verify the shop policy before taking paid orders.
 
-## Integration and limits
+## Connect the student UI
+
+Start PrintFlow and check **Student API online** in the status bar. In a
+second PowerShell window, from this repository, run the following with
+the sibling student UI's npm dependencies installed.
+
+```powershell
+Invoke-RestMethod http://localhost:5050/api/shops/local/capabilities
+$env:VITE_API_BASE_URL = 'http://localhost:5050/api'
+$env:VITE_USE_MOCK = 'false'
+$env:VITE_SHOP_ID = 'local'
+npm --prefix ../printflow-student-ui run dev
+```
+
+Open http://localhost:5173 on the same PC. Student uploads appear in the
+operator queue automatically. No Spring Boot process is required. Change
+`LocalOrderServer` in `appsettings.json` beside the executable and restart
+to change the loopback URL, allowed browser origins, shop name or IDs.
+The default IDs `local` and `demo-shop` refer to the same shop.
+
+Original PDFs and order records persist under
+`%LocalAppData%\PrintFlow\incoming\<orderId>`. Protect this directory and
+remove completed orders according to the shop's retention policy. Removing
+an order also removes status lookup. On restart only received files return
+to the queue. Reconcile interrupted jobs manually before any reprint.
+
+## Optional remote integration
 
 Set `PRINTFLOW_BASE_URL` to the server origin and `PRINTFLOW_SHOP_ID` to
 the shop identifier. Restart and select **Load orders**. See the
-[proposed API](docs/api-contract.md). No credentials or server are bundled.
-Order data, frozen receipts and duplicate-attempt guards are in memory.
-Reconcile outstanding work after a restart. Only queue profiles persist.
+[API notes](docs/api-contract.md). Remote orders, frozen print attempts
+and duplicate-attempt guards are in memory.
 
 Complete the [driver checklist](docs/driver-testing.md) before production
 use. See [architecture](docs/architecture.md) and [contributing](docs/contributing.md).

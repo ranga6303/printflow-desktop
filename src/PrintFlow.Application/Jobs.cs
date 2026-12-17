@@ -4,7 +4,7 @@ namespace PrintFlow.Application;
 public sealed class PricingEstimator : IPricingPolicy
 {
     public PriceBreakdown Estimate(EffectiveConfig c, ShopPolicy policy, decimal? oldPrice = null) =>
-    Calculate(policy, c.ColorMode, c.Sides != Sides.OneSided, c.Paper.Id == "ISOA4" ? "A4" : c.Paper.Id, c.Paper.Key, c.PaperType, c.Pages.Length, c.PagesPerSheet, c.Copies, oldPrice);
+    Calculate(policy, c.ColorMode, c.Sides != Sides.OneSided, c.Paper.StudentId ?? c.Paper.Id, c.Paper.Key, c.PaperType, c.Pages.Length, c.PagesPerSheet, c.Copies, oldPrice);
     public PriceBreakdown Original(OrderItem file, ShopPolicy policy)
     {
         var s = file.Request;

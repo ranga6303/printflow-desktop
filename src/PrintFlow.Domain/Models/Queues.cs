@@ -3,6 +3,14 @@ namespace PrintFlow.Domain.Models;
 public sealed record PaperSizeSpec(string Id, string NamespaceUri, string DisplayName, int WidthMicrons, int HeightMicrons)
 {
     public string Key => $"{{{NamespaceUri}}}{Id}";
+    // Use measured stock for universal aliases. Retain the exact native key for tickets.
+    public string? StudentId => (WidthMicrons, HeightMicrons) switch
+    {
+        (210000, 297000) => "A4",
+        (215000, 345000) => "IndianLegal",
+        (215900, 355600) => "NorthAmericaLegal",
+        _ => null
+    };
     public override string ToString() => $"{DisplayName} · {WidthMicrons / 1000m} × {HeightMicrons / 1000m} mm";
 }
 public sealed record NativeOption(string Feature, string Token, string Label, string? Constraint);

@@ -70,6 +70,7 @@
     </DataTemplate></ItemsControl.ItemTemplate>
    </ItemsControl>
   </ScrollViewer>
+  <TextBlock DockPanel.Dock="Bottom" Text="{Binding ServerStatus}" Foreground="#63E4C6" Margin="8,2" TextWrapping="Wrap"/>
   <TextBlock DockPanel.Dock="Bottom" Text="{Binding Status}" Foreground="#F3CF8C" Margin="8,12,8,4" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
   <Grid Margin="0,8,0,0">
    <Grid.ColumnDefinitions><ColumnDefinition Width="24*"/><ColumnDefinition Width="46*"/><ColumnDefinition Width="30*"/></Grid.ColumnDefinitions>

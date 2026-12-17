@@ -5,12 +5,6 @@ namespace PrintFlow.Desktop;
 
 public sealed partial class Workspace
 {
-    private static ShopPolicy SamplePolicy() => new([..
- from size in new[]{"A4","IndianLegal","NorthAmericaLegal"}
- from color in Enum.GetValues<ColorMode>()
- from duplex in new[]{false,true}
- select new PrintRate(color,duplex,size,null,color==ColorMode.Bw?2:duplex?8:10)]);
-
     [RelayCommand]
     private async Task OpenFiles()
     {
@@ -23,7 +17,6 @@ public sealed partial class Workspace
             var files = dialog.FileNames;
             var items = await Task.Run(() => files.Select(path => pdf.Load(Path.GetFileName(path),
             [.. File.ReadAllBytes(path)], new(ColorMode.Bw, false, 1, "A4", "ALL", 1, Orientation.Auto))).ToArray());
-            policy ??= SamplePolicy();
             var local = new Order(Guid.NewGuid().ToString("N"), "L-" + Guid.NewGuid().ToString("N")[..6].ToUpperInvariant(), [.. items]);
             Orders.Add(local);
             Order = local;
@@ -48,8 +41,8 @@ public sealed partial class Workspace
             var orders = await api.Orders(shop, lifetime.Token);
             if (rules.FirstPageSec <= 0 || rules.PerPageSec <= 0)
                 throw new InvalidDataException("Invalid heartbeat intervals.");
-            policy = rules;
-            RateSource = $"Shop pricing · {shop}";
+            shopPolicy = rules;
+            RefreshRateSource();
             foreach (var incoming in orders)
                 if (!Orders.Any(o => o.OrderId == incoming.OrderId))
                     Orders.Add(incoming);
@@ -132,7 +125,7 @@ public sealed partial class Workspace
     [RelayCommand]
     private async Task Print()
     {
-        if (!CanPrint || Item == null || details == null || profile == null || policy == null || quote == null)
+        if (!CanPrint || Item == null || details == null || profile == null || quote == null)
             return;
         var file = Item;
         var queue = details;
@@ -147,13 +140,23 @@ public sealed partial class Workspace
         {
             Status = "Preparing the original PDF…";
             var job = await Task.Run(() => submission.Confirm(Guid.NewGuid(), queue, saved, file, overrides, rules, approved));
+            // Persist the dispatch decision before Windows can receive any pages.
+            if (!Report(file, "PROCESSING", job.Price.NewPrice))
+            {
+                Status = "Print stopped. Could not save the order status.";
+                return;
+            }
             frozen.Add(file, job);
             Estimate();
             Status = "Sending to Windows…";
             await Dispatch(() => submission.Submit(job.Id));
             states[file] = Status = "Sent to Windows. Verify output before marking done.";
         }
-        catch (Exception e) { states[file] = Status = (frozen.ContainsKey(file) ? "Check the spooler before recovery. " : "Preparation failed. ") + e.Message; }
+        catch (Exception e)
+        {
+            if (frozen.ContainsKey(file)) Report(file, "FAILED");
+            states[file] = Status = (frozen.ContainsKey(file) ? "Check the spooler before recovery. " : "Preparation failed. ") + e.Message;
+        }
         finally { Ready = true; }
     }
 
@@ -168,6 +171,7 @@ public sealed partial class Workspace
         {
             if (confirm("Mark this file done after verifying the output?"))
             {
+                if (!Report(Item, "READY")) return;
                 states[Item] = Status = "Done";
                 Estimate();
             }
@@ -181,6 +185,7 @@ public sealed partial class Workspace
             FileKey = Item.FileKey + "-" + Guid.NewGuid().ToString("N")
         };
         edits[recovery] = plan.Changes;
+        if (studentItems.TryGetValue(Item, out var source)) studentItems[recovery] = source;
         var next = Order! with
         {
             Items = Order!.Items.Add(recovery)
