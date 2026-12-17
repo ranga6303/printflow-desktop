@@ -1,0 +1,4 @@
+# type(scope): short imperative summary
+# Lowercase, at most 72 characters, no trailing period.
+# Explain why and how this was verified.
+# For breaking changes use type(scope)! and a BREAKING CHANGE: footer.

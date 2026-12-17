@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PrintFlow.Application/PrintFlow.Application.csproj"/>
+    <InternalsVisibleTo Include="PrintFlow.Tests"/>
+    <PackageReference Include="PDFsharp" Version="6.2.2"/>
+    <PackageReference Include="bblanchon.PDFium.Win32" Version="161.0.8206"/>
+  </ItemGroup>
+</Project>

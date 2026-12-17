@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+export LC_ALL=C
+case "${1:-}" in
+  --pr) message=$(printf '%s\n\n%s\n' "$PR_TITLE" "${PR_BODY:-}") ;;
+  --head) message=$(git log -1 --format=%B) ;;
+  *) message=$(git stripspace --strip-comments < "$1") ;;
+esac
+title=$(printf '%s\n' "$message" | head -n 1)
+pattern='^(feat|fix|refactor|test|docs|ci|chore|style|perf)\((domain|caps|devmode|spooler|pdf|pricing|profile|api|ui|tests|ci|docs|deps)\)!?: [a-z][a-z0-9 /+_().,:-]*$'
+if [ "${#title}" -gt 72 ] || ! printf '%s\n' "$title" | grep -Eq "$pattern" || printf '%s\n' "$title" | grep -Eq '[. ]$'; then
+  echo 'Use lowercase type(scope): imperative summary up to 72 characters with no trailing period.' >&2
+  exit 1
+fi
+breaking=no
+footer=no
+case "$title" in *')!:'*) breaking=yes ;; esac
+if printf '%s\n' "$message" | grep -Eq '^BREAKING CHANGE: [^[:space:]]'; then footer=yes; fi
+if [ "$breaking" != "$footer" ]; then
+  echo 'Breaking changes require both ! and a BREAKING CHANGE: footer.' >&2
+  exit 1
+fi

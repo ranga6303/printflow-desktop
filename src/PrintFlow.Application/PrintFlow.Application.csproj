@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../PrintFlow.Domain/PrintFlow.Domain.csproj"/>
+  </ItemGroup>
+</Project>
