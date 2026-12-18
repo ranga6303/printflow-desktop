@@ -73,6 +73,7 @@ public sealed class PrintCapabilitiesXmlParser : ICapabilityParser
                     break;
             }
         }
-        return new(options.ToImmutable(), papers.ToImmutable(), colors.ToImmutable(), bindings.ToImmutable());
+        return new(options.ToImmutable(), papers.ToImmutable(), colors.ToImmutable(), bindings.ToImmutable())
+        { Xml = root.ToString(SaveOptions.DisableFormatting) };
     }
 }

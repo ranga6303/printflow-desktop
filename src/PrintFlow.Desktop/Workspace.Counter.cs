@@ -31,8 +31,6 @@ public sealed partial class Workspace
     private readonly HashSet<string> staleQueues = [];
     private readonly Dictionary<OrderItem, Delivery> deliveries = [];
     private readonly LastGood<QueueSnapshot> statusCache = new(TimeSpan.FromSeconds(12));
-    private readonly LastGood<QueueDetails> capabilityCache = new(TimeSpan.FromSeconds(45));
-    private readonly LastGood<string[]> listCache = new(TimeSpan.FromSeconds(15));
     private bool staleDetails;
     private readonly DispatcherTimer cleanup = new() { Interval = TimeSpan.FromMinutes(10) };
     private static string PrivacyPath => Path.Combine(CounterStore.Root, "expiry.json");
@@ -40,7 +38,9 @@ public sealed partial class Workspace
     public Func<string, string, string?>? Prompt { get; set; }
     public bool IsDispatching => busy.Count != 0;
 
-    [ObservableProperty] private string printLabel = "Confirm and print";
+    private readonly HashSet<OrderItem> validating = [];
+    public string PrintLabel => Item != null && validating.Contains(Item) ? "Validating…" :
+        Item?.Locked == true ? "Unlock & print" : "Confirm and print";
     [ObservableProperty] private int tab;
     [ObservableProperty] private int expiryHours = 24;
     [ObservableProperty] private string search = "";
@@ -196,7 +196,7 @@ public sealed partial class Workspace
         if (profile == null || details == null || staleDetails) throw new InvalidOperationException("Select a live printer.");
         var sizes = Calibration.Where(p => p.Enabled).Select(p => p.Paper.Key).ToArray();
         if (sizes.Length == 0) throw new InvalidOperationException("Enable at least one paper size.");
-        profiles.Save(profile with { EnabledPaperSizes = sizes.Length == Calibration.Length ? null : sizes,
+        drivers.SaveProfile(profile with { EnabledPaperSizes = sizes.Length == Calibration.Length ? null : sizes,
             ForceNoDriverScaling = ForceNoDriverScaling ? true : null, InvertDuplexEdge = InvertDuplexEdge ? true : null });
         Inspect();
         Status = "Printer calibration saved.";

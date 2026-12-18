@@ -110,7 +110,7 @@ public class WorkflowTests
         public int Attempts;
         public string[] List() => ["q"];
         public QueueDetails Inspect(string printer) => Queue();
-        public void Submit(PrintJobRecord frozen)
+        public void Submit(PrintJobRecord frozen, QueueDetails snapshot, Action validated)
         {
             Attempts++;
             throw new TimeoutException();

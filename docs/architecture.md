@@ -11,7 +11,7 @@ StudentRequest preserves the original choices. OperatorOverrides contains
 explicit edits only. Null inherits. EffectiveConfig is a validated snapshot
 for one queue. Resolve from lowest to highest precedence.
 
-1. Live driver defaults from the current user's print ticket
+1. Cached driver defaults from the current user's print ticket
 2. Sparse QueueProfile in LocalAppData/PrintFlow/profiles
 3. StudentRequest
 4. OperatorOverrides
@@ -27,6 +27,16 @@ Monochrome normalize to Bw while keeping their native tokens. Any active
 constraint excludes the option. IndianLegal is 215000 × 345000 µm.
 NorthAmericaLegal is 215900 × 355600 µm. Other custom stock needs an
 explicit shop mapping and rate.
+
+## Printer cache
+
+After the first WPF render, up to four background workers read installed
+queues in parallel. Each snapshot holds the capabilities XML, parsed native
+options, driver identity, per-user defaults and local calibration. The
+counter, recovery flow and student API share those snapshots. Live spooler
+status determines availability. Failed refreshes leave an existing entry
+stale and unavailable for dispatch. Load drivers refreshes all queues.
+Accepting the native settings dialog refreshes only the edited queue.
 
 ## Layout and pricing
 
@@ -65,7 +75,9 @@ Each queue supplies its own XML options. The ticket builder clones the
 selected option trees, moves namespace bindings to the ticket root and
 omits the capabilities-only constrained attribute. Namespace-qualified
 tokens are compared exactly. A missing output color is accepted only when
-both live capability probes show the same single B&W option. An explicit
+the loaded driver has a single B&W option and the live merged ticket omits
+color. The dispatch worker checks driver identity and runs Windows
+MergeAndValidatePrintTicket before writing any pages. An explicit
 substitution always blocks submission.
 
 Switching a stopped job to a different queue opens a new draft. Native

@@ -36,15 +36,16 @@ public partial class MainWindow : Window
                 viewModel.Status = "Wait for active submissions to finish before closing.";
             }
         };
-        Loaded += (_, _) =>
+        ContentRendered += (_, _) =>
         {
             if (server == null)
             {
                 try
                 {
+                    viewModel.LoadDriversCommand.Execute(null);
                     viewModel.StartCounter();
                     var settings = LocalOrderOptions.Load();
-                    server = new(settings, printer.ActiveQueues, pdf);
+                    server = new(settings, viewModel.ActiveQueues, pdf);
                     server.OrderReceived += order => Dispatcher.InvokeAsync(() =>
                     {
                         try { viewModel.Receive(order); }
@@ -58,7 +59,6 @@ public partial class MainWindow : Window
                 }
                 catch (Exception e) { viewModel.ServerStatus = $"Student API offline · {e.Message}"; }
             }
-            viewModel.RefreshCommand.Execute(null);
         };
         Closed += (_, _) =>
         {

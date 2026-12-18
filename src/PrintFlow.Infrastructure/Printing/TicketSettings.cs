@@ -47,17 +47,12 @@ internal static class TicketSettings
         var delta = BuildDelta(defaults, caps, c, out var expected);
         var result = queue.MergeAndValidatePrintTicket(defaults, delta).ValidatedPrintTicket;
         var actual = Tokens(result);
-        if (MissingFixedMono(caps, expected, actual) is { } mono)
+        // The validated ticket can omit a fixed, single-choice feature. Never hide an
+        // explicit substitution, and never re-enumerate capabilities during dispatch.
+        if (MissingFixedMono(caps, expected, actual) is { } mono && result.OutputColor == null)
         {
-            // Some drivers omit fixed features. Verify again against the validated ticket,
-            // without accepting any explicit substitution.
-            using var xml = queue.GetPrintCapabilitiesAsXml(result);
-            var verified = new PrintCapabilitiesXmlParser().Parse(xml);
-            if (MissingFixedMono(verified, expected, actual)?.Token == mono.Token)
-            {
-                System.Diagnostics.Trace.TraceInformation("Verified fixed {0} = {1} from live capabilities.", mono.Feature, mono.Token);
-                actual[mono.Feature] = mono.Token;
-            }
+            System.Diagnostics.Trace.TraceInformation("Fixed output from cached driver: {0}", mono.Token);
+            actual[mono.Feature] = mono.Token;
         }
         CheckSubstitutions(expected, actual, delta.PageOrientation, c.Copies, result);
         return result;

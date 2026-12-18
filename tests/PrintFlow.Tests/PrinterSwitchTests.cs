@@ -80,18 +80,22 @@ public sealed class PrinterSwitchTests
 
     private sealed class Device : IPrinter
     {
+        public int Queries;
+        public PrinterCapabilities? SubmittedCaps;
         public List<PrintJobRecord> Attempts { get; } = [];
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public ManualResetEventSlim Release { get; } = new();
         public string[] List() => ["A", "B"];
         public QueueDetails Inspect(string name)
         {
+            Interlocked.Increment(ref Queries);
             if (name == "A") return new(name, Parse("global"), new(Tray: "{urn:example:printer}Tray1"));
             var caps = Parse("alternate", xml => xml.Replace("urn:example:printer", "urn:second"));
             return new(name, caps with { Papers = [.. caps.Papers.Where(p => p.Id != "IndianLegal")] }, new());
         }
-        public void Submit(PrintJobRecord job)
+        public void Submit(PrintJobRecord job, QueueDetails snapshot, Action validated)
         {
+            SubmittedCaps = snapshot.Capabilities;
             Attempts.Add(job);
             if (job.Printer == "A")
             {
@@ -127,16 +131,18 @@ public sealed class PrinterSwitchTests
                 () => 0, message => { prompts.Add(message); return action != "DeclinePaper" || !message.Contains("unavailable on B"); }, new RecoveryJournal(root.FullName));
             vm.StudentStatusChanged += (_, _, _, _) => { };
             vm.Sound = false;
-            vm.Queues = device.List();
+            await vm.LoadDriversCommand.ExecuteAsync(null);
             vm.Printer = "A";
             vm.Receive(new("id", "#001", [FileItem]));
             var first = vm.PrintCommand.ExecuteAsync(null);
             await device.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal("Validating…", vm.PrintLabel);
             vm.Printer = "B";
             Assert.False(vm.CanPrint);
             vm.Printer = "A";
             gate.Set();
             await first;
+            Assert.Equal("Confirm and print", vm.PrintLabel);
             var card = Assert.Single(vm.Recovery);
             Assert.Contains("Submission blocked", card.Reason);
             if (action is "MoveToPrinter" or "ReprintFromPage") vm.Recover(card, action, "3", "B");
@@ -164,7 +170,8 @@ public sealed class PrinterSwitchTests
             Assert.Equal("{urn:second}Tray1", second.Config.Tray);
             Assert.Equal(4m, second.Price.OldPrice);
             Assert.Equal(action == "ReprintFromPage" ? 6m : 12m, second.Price.NewPrice);
-            TicketSettings.BuildDelta(new PrintTicket(), device.Inspect("B").Capabilities, second.Config, out var tokens);
+            Assert.Equal(2, device.Queries);
+            TicketSettings.BuildDelta(new PrintTicket(), device.SubmittedCaps!, second.Config, out var tokens);
             Assert.Equal($"{{{Keywords}}}Monochrome", tokens[$"{{{Keywords}}}PageOutputColor"]);
             Assert.Contains($"{{{Keywords}}}DocumentCollate", tokens.Keys);
             Assert.Equal("{urn:second}Tray1", tokens[$"{{{Keywords}}}PageInputBin"]);

@@ -30,7 +30,7 @@ public sealed class PricingEstimator : IPricingPolicy
 
 public sealed class JobSubmissionService(IPdfProcessor processor, IPricingPolicy pricing, IPrinter printer)
 {
-    private readonly ConcurrentDictionary<Guid, PrintJobRecord> confirmed = new();
+    private readonly ConcurrentDictionary<Guid, (PrintJobRecord Job, QueueDetails Snapshot)> confirmed = new();
     private readonly ConcurrentDictionary<Guid, byte> attempted = new();
     public PrintJobRecord Confirm(Guid attempt, QueueDetails queue, QueueProfile profile, OrderItem item, OperatorOverrides changes, ShopPolicy policy, PriceBreakdown approved)
     {
@@ -42,18 +42,18 @@ public sealed class JobSubmissionService(IPdfProcessor processor, IPricingPolicy
         if (pdf.Bytes.IsDefaultOrEmpty || pdf.Impressions != price.ImpressionsPerCopy || pdf.Ticket != new DriverTransform(config.Orientation))
             throw new InvalidOperationException("Unexpected processed layout.");
         var frozen = new PrintJobRecord(attempt, item.FileKey, item.Request, changes, config, price, queue.Name, pdf, DateTimeOffset.UtcNow);
-        if (!confirmed.TryAdd(attempt, frozen))
+        if (!confirmed.TryAdd(attempt, (frozen, queue)))
             throw new InvalidOperationException("Already confirmed.");
         return frozen;
     }
     public void Forget(Guid attempt) => confirmed.TryRemove(attempt, out _);
 
-    public void Submit(Guid attempt)
+    public void Submit(Guid attempt, Action? validated = null)
     {
         if (!confirmed.TryGetValue(attempt, out var job)) throw new InvalidOperationException("Unknown attempt.");
         if (!attempted.TryAdd(attempt, 0))
             throw new InvalidOperationException("Already attempted. Use recovery.");
-        printer.Submit(job);
+        printer.Submit(job.Job, job.Snapshot, validated ?? (() => { }));
     }
 }
 public static class RecoveryService

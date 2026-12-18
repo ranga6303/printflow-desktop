@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using PrintFlow.Infrastructure.Storage;
@@ -69,25 +68,10 @@ public sealed partial class Workspace
         var next = profile! with { Settings = changes };
         if (!confirm($"Save only changed settings as defaults for {details.Name}?"))
             return;
-        profiles.Save(next);
+        drivers.SaveProfile(next);
         profile = next;
         Estimate();
         Status = "Queue profile saved.";
-    });
-
-    [RelayCommand]
-    private void Settings() => Guard(() =>
-    {
-        if (Printer == null)
-            throw new InvalidOperationException("Select a printer first.");
-        var result = preferences.Show(Printer, owner());
-        Inspect();
-        Diagnostic = result.Message + "\n" + JsonSerializer.Serialize(result.ReadBack, new JsonSerializerOptions
-        {
-            WriteIndented = true,
-            Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
-        });
-        Status = result.Message;
     });
 
     [RelayCommand]
@@ -245,8 +229,15 @@ public sealed partial class Workspace
                     frozen.Add(file, record);
                     if (recoverySources.Remove(file, out var old)) journal.Remove(old.Id);
                     deliveries[file] = Delivery.Sending;
-                    Status = $"Sending {order.Label} to {queue.Name}…";
-                    await Dispatch(() => submission.Submit(record.Id));
+                    validating.Add(file);
+                    OnPropertyChanged(nameof(PrintLabel));
+                    Status = $"Validating {order.Label} on {queue.Name}…";
+                    await Dispatch(() => submission.Submit(record.Id, () => dispatcher.InvokeAsync(() =>
+                    {
+                        if (!validating.Contains(file)) return;
+                        EndValidation(file);
+                        Status = $"Sending {order.Label} to {queue.Name}…";
+                    })));
                     deliveries[file] = Delivery.SentToPrinter;
                     states[file] = Status = "Sent to printer · verify the output";
                 }
@@ -270,7 +261,7 @@ public sealed partial class Workspace
             }
             states[file] = Status = (frozen.ContainsKey(file) ? "Check output · " : "") + e.Message;
         }
-        finally { busy.Remove(file); Estimate(); UpdateActivity(); }
+        finally { EndValidation(file); busy.Remove(file); Estimate(); UpdateActivity(); }
     }
 
     public void Recover(RecoveryCard card, string action, string page, string? target) => Guard(() =>

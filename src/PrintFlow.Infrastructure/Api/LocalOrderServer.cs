@@ -80,20 +80,6 @@ public sealed class LocalOrderServer : IAsyncDisposable
         finally { await Task.WhenAll(active); }
     }
 
-    private Task<QueueDetails[]> DiscoverAsync()
-    {
-        // System.Printing objects stay on their own STA. Only immutable snapshots cross threads.
-        var result = new TaskCompletionSource<QueueDetails[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var thread = new Thread(() =>
-        {
-            try { result.SetResult(discover()); }
-            catch (Exception e) { result.SetException(e); }
-        }) { IsBackground = true };
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        return result.Task;
-    }
-
     private async Task Handle(HttpListenerContext context)
     {
         var response = context.Response;
@@ -185,7 +171,7 @@ public sealed class LocalOrderServer : IAsyncDisposable
         }
         string shop = upload == null ? Uri.UnescapeDataString(path[3]) : upload.Order.ShopId;
         if (!options.ShopIds.Contains(shop)) return Error(404, "NOT_FOUND", "Unknown shop.");
-        var catalog = new StudentCatalog(await DiscoverAsync().WaitAsync(token), Policy);
+        var catalog = new StudentCatalog(discover(), Policy);
         if (upload == null) return (200, catalog.Describe(shop, options.ShopName));
 
         Order order;

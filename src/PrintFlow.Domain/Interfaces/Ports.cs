@@ -4,7 +4,7 @@ public interface IPrinter
 {
     string[] List();
     QueueDetails Inspect(string printer);
-    void Submit(PrintJobRecord frozen);
+    void Submit(PrintJobRecord frozen, QueueDetails snapshot, Action validated);
 }
 public interface ICapabilityParser
 {

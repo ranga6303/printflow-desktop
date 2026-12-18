@@ -22,6 +22,15 @@ For a framework-dependent deployment use
 Keep all output files and third-party license notices together. The PDF
 pipeline uses PDFsharp and PDFium. No vendor drivers are included.
 
+## Loading printers
+
+The counter opens first. **Load drivers** shows progress as it reads printer
+capabilities and per-user defaults in the background. You can use a queue
+as soon as its settings load. Only spooler activity is continuously polled.
+Use **Load drivers** again after installing printers or changing settings
+outside the application. Saving the native **Settings** dialog refreshes
+that printer automatically. Check **Advanced** for load failures.
+
 ## First order
 
 1. **Open PDFs** creates a local token. Each file starts as A4, black and

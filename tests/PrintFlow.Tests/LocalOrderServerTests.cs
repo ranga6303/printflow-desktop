@@ -190,7 +190,10 @@ public class LocalOrderServerTests : IDisposable
     [BoundaryTests.LiveFact]
     public async Task InstalledQueuesCanAcceptAnAdvertisedRequest()
     {
-        await using var server = Start(new WindowsPrinter(new PrintCapabilitiesXmlParser()).ActiveQueues);
+        var drivers = new DriverCache(new WindowsPrinter(new PrintCapabilitiesXmlParser()),
+            new Infrastructure.Storage.JsonQueueProfileStore());
+        await drivers.ReloadAsync(null, _ => { }, (_, _) => { }, default);
+        await using var server = Start(drivers.ActiveQueues);
         var json = await client.GetStringAsync("/api/shops/local/capabilities");
         Assert.Contains("\"A4\"", json);
         if (JsonDocument.Parse(json).RootElement.GetProperty("rates").EnumerateArray().Any(r =>

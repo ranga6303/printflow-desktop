@@ -37,8 +37,28 @@ public sealed class BoundaryTests(ITestOutputHelper log)
         if (Environment.GetEnvironmentVariable("PRINTFLOW_RENDER") != null &&
             Environment.GetEnvironmentVariable("PRINTFLOW_TEST_QUEUE") is { } queue)
         {
-            vm.Queues = [queue];
-            vm.Printer = queue;
+            var context = SynchronizationContext.Current;
+            var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+            SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext(dispatcher));
+            try
+            {
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                var button = Assert.IsType<System.Windows.Controls.Button>(window.FindName("LoadDriversButton"));
+                dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                Assert.Same(vm.LoadDriversCommand, button.Command);
+                var loading = vm.LoadDriversCommand.ExecuteAsync(null);
+                Assert.False(button.IsEnabled);
+                loading.GetAwaiter().OnCompleted(() => frame.Continue = false);
+                System.Windows.Threading.Dispatcher.PushFrame(frame);
+                loading.GetAwaiter().GetResult();
+                dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                Assert.False(vm.LoadingDrivers);
+                Assert.True(button.IsEnabled);
+                Assert.Contains(queue, vm.Queues);
+                vm.Printer = queue;
+                Assert.NotEmpty(vm.Calibration);
+            }
+            finally { SynchronizationContext.SetSynchronizationContext(context); }
         }
         vm.ServerStatus = "Student API online · http://localhost:5050";
         var panel = (System.Windows.FrameworkElement)window.Content;

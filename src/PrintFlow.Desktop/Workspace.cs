@@ -6,10 +6,9 @@ namespace PrintFlow.Desktop;
 
 public sealed partial class Workspace : ObservableObject, IDisposable
 {
-    private readonly IPrinter printers;
+    private readonly DriverCache drivers;
     private readonly IDevModeService preferences;
     private readonly ISpoolerMonitor monitor;
-    private readonly IQueueProfileStore profiles;
     private readonly ICapabilityParser parser;
     private readonly IPdfProcessor pdf;
     private readonly IOrderApiClient? api;
@@ -114,10 +113,9 @@ public sealed partial class Workspace : ObservableObject, IDisposable
     Infrastructure.Storage.RecoveryJournal? recoveryJournal = null)
     {
         journal = recoveryJournal ?? new();
-        this.printers = printers;
+        drivers = new(printers, profiles);
         this.preferences = preferences;
         this.monitor = monitor;
-        this.profiles = profiles;
         this.parser = parser;
         this.pdf = pdf;
         this.api = api;
@@ -138,6 +136,7 @@ public sealed partial class Workspace : ObservableObject, IDisposable
     {
         var value = statusCache.Probe(snapshot.Queue, snapshot.Error == null ? snapshot : null, out var stale);
         snapshots[snapshot.Queue] = value ?? snapshot;
+        if (value != null) drivers.SetAvailable(snapshot.Queue, value.State is PrinterState.Idle or PrinterState.Running);
         if (stale) staleQueues.Add(snapshot.Queue); else staleQueues.Remove(snapshot.Queue);
         if (Item != null && recoverySources.TryGetValue(Item, out var prior) && prior.Printer == snapshot.Queue)
             Estimate();
@@ -164,30 +163,6 @@ public sealed partial class Workspace : ObservableObject, IDisposable
         }
         catch (Exception e) { Status = e.Message; }
     }
-    [RelayCommand]
-    private void Refresh() => Guard(() =>
-    {
-        var previous = Printer;
-        var found = printers.List();
-        Queues = listCache.Probe("queues", found.Length > 0 ? found : null, out var stale) ?? [];
-        if (stale) Status = "Printer list is stale. Refresh to check again.";
-        if (Queues.Any(q => q.Contains("(Copy ", StringComparison.OrdinalIgnoreCase)) ||
-            previous != null && !Queues.Contains(previous))
-            Status = "Printer name changed or a copy appeared. Verify the USB printer before choosing a queue.";
-        Watch();
-        if (previous != null && Queues.Contains(previous))
-        {
-            if (Printer == previous)
-                Inspect();
-            else
-                Printer = previous;
-        }
-        else
-            Printer = null;
-        if (Queues.Length == 0)
-            Status = "No installed queues found.";
-    });
-
     private bool selectingRecovery;
     partial void OnPrinterChanged(string? value)
     {
@@ -209,18 +184,18 @@ public sealed partial class Workspace : ObservableObject, IDisposable
         {
             if (Printer == null)
                 return;
-            QueueDetails? probe = null;
-            try { probe = printers.Inspect(Printer); }
-            catch (Exception e) { Status = e.Message; }
-            var queue = capabilityCache.Probe(Printer, probe?.Capabilities.Papers.Length > 0 ? probe : null, out var stale);
-            if (queue == null) throw new InvalidOperationException("Printer capabilities unavailable. Refresh printers.");
-            if (stale) Status = "Using stale printer capabilities. Refresh before printing.";
-            profile = profiles.Load(Printer);
-            Calibration = queue.Capabilities.Papers.Select(p => new PaperCheck(p, profile.Filter(queue).Capabilities.Papers.Contains(p))).ToArray();
+            if (drivers.Get(Printer) is not { } entry)
+            {
+                Status = LoadingDrivers ? $"Loading {Printer}…" : "Printer unavailable. Try Load drivers again.";
+                return;
+            }
+            profile = entry.Profile;
+            details = entry.Filtered;
+            staleDetails = entry.Stale;
+            var enabled = details.Capabilities.Papers.ToHashSet();
+            Calibration = entry.Queue.Capabilities.Papers.Select(p => new PaperCheck(p, enabled.Contains(p))).ToArray();
             ForceNoDriverScaling = profile.ForceNoDriverScaling == true;
             InvertDuplexEdge = profile.InvertDuplexEdge == true;
-            details = profile.Filter(queue);
-            staleDetails = stale;
         });
         BuildFields();
     }
@@ -234,7 +209,7 @@ public sealed partial class Workspace : ObservableObject, IDisposable
     partial void OnItemChanged(OrderItem? value)
     {
         OnPropertyChanged(nameof(HasFile));
-        PrintLabel = value?.Locked == true ? "Unlock & print" : "Confirm and print";
+        OnPropertyChanged(nameof(PrintLabel));
         RefreshRateSource();
         changes = value == null ? new() : edits.GetValueOrDefault(value) ?? new();
         populating = true;
@@ -326,7 +301,7 @@ public sealed partial class Workspace : ObservableObject, IDisposable
                 return;
             if (!Editable || staleDetails)
             {
-                Summary = staleDetails ? "Stale capabilities · refresh printers." : "File already confirmed.";
+                Summary = staleDetails ? "Stale capabilities · use Load drivers." : "File already confirmed.";
                 return;
             }
             if (Item.Locked)
