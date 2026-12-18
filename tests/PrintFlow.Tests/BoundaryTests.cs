@@ -29,8 +29,53 @@ public sealed class BoundaryTests(ITestOutputHelper log)
     public Task ConsoleLoadsWithoutDispatch() => OnSta(() =>
     {
         var window = new PrintFlow.Desktop.MainWindow();
-        Assert.IsType<PrintFlow.Desktop.Workspace>(window.DataContext);
+        var vm = Assert.IsType<PrintFlow.Desktop.Workspace>(window.DataContext);
+        vm.Sound = false;
+        vm.Receive(new("test", "#104", [new("key", "Admission form.pdf",
+            new(ColorMode.Bw, true, 2, "A4", "ALL", 1, Domain.Enums.Orientation.Auto), [], 4, Domain.Enums.Orientation.Portrait, 8)], "Ravi"));
+        vm.Indicators = [new("Front desk  ·  Idle", "#058467"), new("Library  ·  Printing", "#2869C2")];
+        if (Environment.GetEnvironmentVariable("PRINTFLOW_RENDER") != null &&
+            Environment.GetEnvironmentVariable("PRINTFLOW_TEST_QUEUE") is { } queue)
+        {
+            vm.Queues = [queue];
+            vm.Printer = queue;
+        }
+        vm.ServerStatus = "Student API online · http://localhost:5050";
+        var panel = (System.Windows.FrameworkElement)window.Content;
+        var size = new System.Windows.Size(1340, 790);
+        panel.Measure(size);
+        panel.Arrange(new System.Windows.Rect(size));
+        panel.UpdateLayout();
+        Assert.Equal("Ravi · #104", vm.Cards.Single().Order.Label);
+        if (Environment.GetEnvironmentVariable("PRINTFLOW_RENDER") is { } render)
+        {
+            var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(1340, 790, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+            bitmap.Render(panel);
+            var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+            using var output = File.Create(render);
+            png.Save(output);
+        }
         window.Close();
+    });
+
+    [Fact]
+    public Task PreviewRendersWithoutPrinterDispatch() => OnSta(() =>
+    {
+        using var input = new PdfSharp.Pdf.PdfDocument();
+        input.AddPage();
+        using var data = new MemoryStream();
+        input.Save(data, false);
+        var pdf = new PdfProcessor();
+        var source = pdf.Load("preview.pdf", [.. data.ToArray()],
+            new(ColorMode.Bw, false, 1, "A4", "ALL", 1, Orientation.Auto));
+        using var xml = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "Fixtures", "global.xml"));
+        var queue = new QueueDetails("preview", new PrintCapabilitiesXmlParser().Parse(xml), new());
+        var config = ConfigPrecedenceResolver.Resolve(queue, new("preview", new()), source, new());
+        using var paginator = new PdfPaginator(config, pdf.Process(source, config));
+        using var page = paginator.GetPage(0);
+        Assert.NotNull(page.Visual);
+        Assert.Equal(1, paginator.PageCount);
     });
 
     [Fact]

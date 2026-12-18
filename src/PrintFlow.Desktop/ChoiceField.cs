@@ -27,7 +27,7 @@ public sealed class ChoiceField : ObservableObject
     {
         Label = label;
         this.change = change;
-        var values = options.Prepend(new Choice("Use inherited setting", null)).DistinctBy(x => x.Value).ToList();
+        var values = options.Prepend(new Choice("Use default", null)).DistinctBy(x => x.Value).ToList();
         selection = values.Find(x => Equals(x.Value, current));
         if (selection == null)
         {

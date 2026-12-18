@@ -38,11 +38,18 @@ public sealed partial class Workspace : ObservableObject, IDisposable
 
     public void Receive(Order incoming)
     {
+        var existing = Orders.FirstOrDefault(o => o.OrderId == incoming.OrderId);
+        if (existing != null) incoming = incoming with
+        {
+            Items = [.. incoming.Items.Where(f => !existing.Items.Any(old => old.FileKey == f.FileKey))]
+        };
+        if (incoming.Items.IsEmpty) return;
+        if (!incoming.TokenId.StartsWith('#')) incoming = incoming with { TokenId = tokens.Next() };
         foreach (var file in incoming.Items)
             studentItems[file] = (incoming.OrderId, file.FileKey);
-        Orders.Add(incoming);
-        Order ??= incoming;
-        Status = $"Received student order {incoming.TokenId}.";
+        AddOrder(incoming, false);
+        if (Sound) System.Media.SystemSounds.Asterisk.Play();
+        Status = $"Received {incoming.Label}.";
     }
 
     private bool Report(OrderItem file, string state, decimal? amount = null)
@@ -50,7 +57,8 @@ public sealed partial class Workspace : ObservableObject, IDisposable
         if (!studentItems.TryGetValue(file, out var source)) return true;
         try
         {
-            StudentStatusChanged?.Invoke(source.Id, source.Key, state, amount);
+            var update = StudentStatusChanged ?? throw new InvalidOperationException("Order storage unavailable.");
+            update(source.Id, source.Key, state, amount);
             return true;
         }
         catch (Exception e)
@@ -73,18 +81,15 @@ public sealed partial class Workspace : ObservableObject, IDisposable
     [ObservableProperty] private OrderItem? item;
     [ObservableProperty] private string[] queues = [];
     [ObservableProperty] private string? printer;
-    [ObservableProperty] private string[] indicators = [];
+    [ObservableProperty] private Indicator[] indicators = [];
     [ObservableProperty] private ChoiceField[] fields = [];
     [ObservableProperty] private string status = "Open PDFs or load shop orders to begin.";
     [ObservableProperty] private string summary = "Select a printer and a file.";
     [ObservableProperty] private string price = "₹ —";
     [ObservableProperty] private string rateSource = "Example INR rates until a shop policy is loaded.";
     [ObservableProperty] private string diagnostic = "";
-    [ObservableProperty] private string progress = "";
-    [ObservableProperty] private string fromPage = "1";
     [ObservableProperty] private bool sound = true;
     [ObservableProperty] private bool canPrint;
-    [ObservableProperty] private bool canRecover;
     [ObservableProperty] private bool editable = true;
     [ObservableProperty] private bool ready = true;
     public string Copies
@@ -122,30 +127,26 @@ public sealed partial class Workspace : ObservableObject, IDisposable
 
     private void Alert(QueueSnapshot snapshot) => dispatcher.InvokeAsync(() =>
     {
+        if (snapshot.Error != null && statusCache.Probe(snapshot.Queue, null, out _) != null) return;
         if (Sound)
             System.Media.SystemSounds.Exclamation.Play();
-        Status = $"{snapshot.Queue} · {snapshot.State}. Check progress before recovery.";
+        Status = $"{snapshot.Queue} · Check progress before recovery.";
     });
     private void Display(QueueSnapshot snapshot)
     {
-        snapshots[snapshot.Queue] = snapshot;
-        Indicators = Queues.Select(q => $"{q}   ·   {(snapshots.TryGetValue(q, out var s) ? s.State.ToString() : "Checking")}").ToArray();
-        ShowProgress();
+        var value = statusCache.Probe(snapshot.Queue, snapshot.Error == null ? snapshot : null, out var stale);
+        snapshots[snapshot.Queue] = value ?? snapshot;
+        if (stale) staleQueues.Add(snapshot.Queue); else staleQueues.Remove(snapshot.Queue);
+        UpdateActivity();
     }
-    private void ShowProgress()
-    {
-        Progress = Printer != null && snapshots.TryGetValue(Printer, out var s) ? s.Error ??
-        (s.Jobs.Length == 0 ? "No visible spooler jobs." : string.Join("\n", s.Jobs.Select(j =>
-        $"#{j.Id}   {j.PagesPrinted} pages   0x{j.Status:X}   {(j.Stuck ? "STALLED" : "")} {j.Document}"))) : "";
-    }
+    private void ShowProgress() => UpdateActivity();
     private void Watch()
     {
         watching?.Cancel();
         watching?.Dispose();
         watching = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         var token = watching.Token;
-        snapshots.Clear();
-        Indicators = Queues.Select(q => q + "   ·   Checking").ToArray();
+        UpdateActivity();
         foreach (var queue in Queues)
             _ = monitor.WatchAsync(queue, policy.FirstPageSec, policy.PerPageSec,
             s => dispatcher.InvokeAsync(() => { if (!token.IsCancellationRequested) Display(s); }), token);
@@ -163,7 +164,12 @@ public sealed partial class Workspace : ObservableObject, IDisposable
     private void Refresh() => Guard(() =>
     {
         var previous = Printer;
-        Queues = printers.List();
+        var found = printers.List();
+        Queues = listCache.Probe("queues", found.Length > 0 ? found : null, out var stale) ?? [];
+        if (stale) Status = "Printer list is stale. Refresh to check again.";
+        if (Queues.Any(q => q.Contains("(Copy ", StringComparison.OrdinalIgnoreCase)) ||
+            previous != null && !Queues.Contains(previous))
+            Status = "Printer name changed or a copy appeared. Verify the USB printer before choosing a queue.";
         Watch();
         if (previous != null && Queues.Contains(previous))
         {
@@ -181,6 +187,7 @@ public sealed partial class Workspace : ObservableObject, IDisposable
     partial void OnPrinterChanged(string? value) => Inspect();
     private void Inspect()
     {
+        Calibration = [];
         details = null;
         profile = null;
         ShowProgress();
@@ -188,23 +195,39 @@ public sealed partial class Workspace : ObservableObject, IDisposable
         {
             if (Printer == null)
                 return;
-            var queue = printers.Inspect(Printer);
+            QueueDetails? probe = null;
+            try { probe = printers.Inspect(Printer); }
+            catch (Exception e) { Status = e.Message; }
+            var queue = capabilityCache.Probe(Printer, probe?.Capabilities.Papers.Length > 0 ? probe : null, out var stale);
+            if (queue == null) throw new InvalidOperationException("Printer capabilities unavailable. Refresh printers.");
+            if (stale) Status = "Using stale printer capabilities. Refresh before printing.";
             profile = profiles.Load(Printer);
-            details = queue;
+            Calibration = queue.Capabilities.Papers.Select(p => new PaperCheck(p, profile.Filter(queue).Capabilities.Papers.Contains(p))).ToArray();
+            ForceNoDriverScaling = profile.ForceNoDriverScaling == true;
+            InvertDuplexEdge = profile.InvertDuplexEdge == true;
+            details = profile.Filter(queue);
+            staleDetails = stale;
         });
         BuildFields();
     }
 
-    partial void OnOrderChanged(Order? value) => Item = value?.Items.FirstOrDefault();
+    partial void OnOrderChanged(Order? value)
+    {
+        Item = value?.Items.FirstOrDefault();
+        UpdateCards();
+    }
+    public bool HasFile => Item != null;
     partial void OnItemChanged(OrderItem? value)
     {
+        OnPropertyChanged(nameof(HasFile));
+        PrintLabel = value?.Locked == true ? "Unlock & print" : "Confirm and print";
         RefreshRateSource();
         changes = value == null ? new() : edits.GetValueOrDefault(value) ?? new();
         populating = true;
         Copies = changes.Copies?.ToString() ?? "";
         Range = changes.PageRange ?? "";
         populating = false;
-        Status = value == null ? "Select a file." : states.GetValueOrDefault(value) ?? $"{value.FileName} · {value.PageCount} pages";
+        Status = value == null ? "Select a file." : states.GetValueOrDefault(value) ?? $"{value.FileName} · {value.Description}";
         BuildFields();
     }
     private void Change(OperatorOverrides updated)
@@ -214,6 +237,17 @@ public sealed partial class Workspace : ObservableObject, IDisposable
         changes = updated;
         Estimate();
     }
+    private static string Friendly(object value) => value switch
+    {
+        ColorMode.Bw => "B&W",
+        Sides.OneSided => "Single-sided",
+        Sides.TwoSidedLongEdge => "Duplex · long edge",
+        Sides.TwoSidedShortEdge => "Duplex · short edge",
+        Scaling.ActualSize => "Actual size",
+        true => "Yes", false => "No",
+        _ => value.ToString()!
+    };
+
     private void BuildFields()
     {
         Fields = [];
@@ -221,7 +255,7 @@ public sealed partial class Workspace : ObservableObject, IDisposable
         {
             var c = details.Capabilities;
             IEnumerable<Choice> Native(params string[] names) => c.For(names).Select(x => new Choice(x.Label, x.Token));
-            IEnumerable<Choice> Values<T>(IEnumerable<T> values) => values.Select(v => new Choice(v!.ToString()!, v));
+            IEnumerable<Choice> Values<T>(IEnumerable<T> values) => values.Select(v => new Choice(Friendly(v!), v));
             Fields = [
             new("Paper size",c.Papers.Select(p=>new Choice(p.ToString(),p.Key)),changes.PaperSize,v=>Change(changes with {PaperSize=(string?)v})),
  new("Color",Values(c.Colors.Values),changes.ColorMode,v=>Change(changes with {ColorMode=(ColorMode?)v})),
@@ -248,14 +282,13 @@ public sealed partial class Workspace : ObservableObject, IDisposable
         CanPrint = false;
         quote = null;
         Price = "₹ —";
-        CanRecover = Item != null && frozen.ContainsKey(Item) && states.GetValueOrDefault(Item) != "Done";
-        Editable = Item != null && !frozen.ContainsKey(Item);
+        Editable = Item != null && !frozen.ContainsKey(Item) && !busy.Contains(Item) && !verified.Contains(Item);
         Summary = "Select a printer and a file.";
         if (Item == null)
             return;
         if (frozen.TryGetValue(Item, out var job))
         {
-            Summary = $"Frozen · {job.Printer} · {job.Config.ColorMode} · {job.Config.Sides} · {job.Id:N}";
+            Summary = $"Frozen · {job.Printer} · {Friendly(job.Config.ColorMode)} · {Friendly(job.Config.Sides)}";
             Price = $"₹{job.Price.NewPrice:0.##}";
             return;
         }
@@ -269,11 +302,23 @@ public sealed partial class Workspace : ObservableObject, IDisposable
             edits[Item] = changes;
             if (details == null || profile == null)
                 return;
+            if (!Editable || staleDetails)
+            {
+                Summary = staleDetails ? "Stale capabilities · refresh printers." : "File already confirmed.";
+                return;
+            }
+            if (Item.Locked)
+            {
+                Summary = "Unlock to check pages and confirm the price.";
+                Price = "₹ Pending";
+                CanPrint = true;
+                return;
+            }
             var c = ConfigPrecedenceResolver.Resolve(details, profile, Item, changes);
             if (!initial.TryGetValue(Item, out var before))
                 initial[Item] = before = Item.QuotedPrice ?? pricing.Original(Item, policy).NewPrice;
             quote = pricing.Estimate(c, policy, before);
-            Summary = $"{c.Paper.DisplayName} · {c.ColorMode} · {c.Sides} · {c.Orientation}\n" +
+            Summary = $"{c.Paper.DisplayName} · {Friendly(c.ColorMode)} · {Friendly(c.Sides)} · {c.Orientation}\n" +
             $"{c.Pages.Length} pages · {c.PagesPerSheet}-up · {quote.ImpressionsPerCopy} impressions × {c.Copies} · {quote.TotalSheets} sheets";
             Price = $"₹{quote.OldPrice:0.##}  →  ₹{quote.NewPrice:0.##}";
             CanPrint = true;

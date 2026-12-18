@@ -25,16 +25,31 @@ public partial class MainWindow : Window
         viewModel = new(printer, new NativeDevModeService(), new Win32SpoolerMonitor(),
         new JsonQueueProfileStore(), parser, pdf, api, () => new WindowInteropHelper(this).Handle,
         text => MessageBox.Show(this, text, "Confirm operation", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes);
+        viewModel.Prompt = Prompt;
+        viewModel.Unlock = Unlock;
         DataContext = viewModel;
+        Closing += (_, e) =>
+        {
+            if (viewModel.IsDispatching)
+            {
+                e.Cancel = true;
+                viewModel.Status = "Wait for active submissions to finish before closing.";
+            }
+        };
         Loaded += (_, _) =>
         {
             if (server == null)
             {
                 try
                 {
+                    viewModel.StartCounter();
                     var settings = LocalOrderOptions.Load();
                     server = new(settings, printer.ActiveQueues, pdf);
-                    server.OrderReceived += order => Dispatcher.InvokeAsync(() => viewModel.Receive(order));
+                    server.OrderReceived += order => Dispatcher.InvokeAsync(() =>
+                    {
+                        try { viewModel.Receive(order); }
+                        catch (Exception e) { viewModel.Status = $"Could not load order · {e.Message}"; }
+                    });
                     viewModel.StudentStatusChanged += server.UpdateItem;
                     server.StoppedUnexpectedly += reason => Dispatcher.InvokeAsync(() =>
                         viewModel.ServerStatus = $"Student API offline · {reason}");

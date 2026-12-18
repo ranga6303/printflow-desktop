@@ -59,16 +59,39 @@ The default IDs `local` and `demo-shop` refer to the same shop.
 
 Original PDFs and order records persist under
 `%LocalAppData%\PrintFlow\incoming\<orderId>`. Protect this directory and
-remove completed orders according to the shop's retention policy. Removing
-an order also removes status lookup. On restart only received files return
-to the queue. Reconcile interrupted jobs manually before any reprint.
+check **Advanced → Storage & Privacy** before the first launch with real
+orders. Cleanup runs at startup and every ten minutes. Completed and
+skipped incoming orders expire after 24 hours by default. **Delete** asks
+for confirmation and removes the incoming folder and status lookup. Wiping
+does not remove saved forms or files opened from the operator's own disk.
+Deletion is ordinary filesystem deletion. Windows print spool files,
+backups and printer storage have independent retention policies.
+
+## Working at the counter
+
+- **Counter** shows the daily token and optional customer name. Select the
+  name to open the order. Print one file at a time, with explicit approval.
+  **Ready** verifies all submitted files together. **Received** records
+  pickup for this session. **Skip** sets aside an unprinted order for expiry.
+- **Recovery** keeps sent and interrupted jobs available until verified.
+  A sent job can still be waiting for paper. Inspect physical output before
+  marking it done or creating a replacement draft. No job reprints on launch.
+- **Forms** stores independent copies under `%LocalAppData%\PrintFlow\forms`.
+  Save only blank documents. Printing creates a fresh draft. Locked files
+  cannot be pinned. Remove saved masters explicitly when no longer needed.
+- **Advanced** supports queue-specific stock filtering, an explicit 100%
+  scaling request and automatic duplex edge inversion. An explicit binding
+  overrides automatic edge selection. Confirm calibration on each device.
+- Locked uploads require a compatible client. The password is entered at
+  the counter for each preview or print. Review the page count and INR quote after unlocking. See
+  [the upload format](docs/api-contract.md) for interoperability details.
 
 ## Optional remote integration
 
 Set `PRINTFLOW_BASE_URL` to the server origin and `PRINTFLOW_SHOP_ID` to
 the shop identifier. Restart and select **Load orders**. See the
-[API notes](docs/api-contract.md). Remote orders, frozen print attempts
-and duplicate-attempt guards are in memory.
+[API notes](docs/api-contract.md). Unresolved local and remote attempts
+are restored to Recovery from `%LocalAppData%\PrintFlow\recovery`.
 
 Complete the [driver checklist](docs/driver-testing.md) before production
 use. See [architecture](docs/architecture.md) and [contributing](docs/contributing.md).

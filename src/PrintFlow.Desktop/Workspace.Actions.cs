@@ -1,4 +1,7 @@
 using System.Text.Json;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using PrintFlow.Infrastructure.Storage;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Win32;
 namespace PrintFlow.Desktop;
@@ -17,9 +20,7 @@ public sealed partial class Workspace
             var files = dialog.FileNames;
             var items = await Task.Run(() => files.Select(path => pdf.Load(Path.GetFileName(path),
             [.. File.ReadAllBytes(path)], new(ColorMode.Bw, false, 1, "A4", "ALL", 1, Orientation.Auto))).ToArray());
-            var local = new Order(Guid.NewGuid().ToString("N"), "L-" + Guid.NewGuid().ToString("N")[..6].ToUpperInvariant(), [.. items]);
-            Orders.Add(local);
-            Order = local;
+            AddLocal(items);
             Status = "Local order · verify rates before printing.";
         }
         catch (Exception e) { Status = e.Message; }
@@ -31,7 +32,12 @@ public sealed partial class Workspace
     {
         if (api == null)
         {
-            Status = "Set PRINTFLOW_BASE_URL and PRINTFLOW_SHOP_ID to load a shop.";
+            Guard(() =>
+            {
+                var count = Orders.Count;
+                foreach (var draft in incomingStore.Pending()) Receive(draft);
+                Status = $"Loaded {Orders.Count - count} new local orders.";
+            });
             return;
         }
         Ready = false;
@@ -45,7 +51,7 @@ public sealed partial class Workspace
             RefreshRateSource();
             foreach (var incoming in orders)
                 if (!Orders.Any(o => o.OrderId == incoming.OrderId))
-                    Orders.Add(incoming);
+                    AddOrder(incoming with { TokenId = tokens.Next() }, false);
             Order ??= Orders.FirstOrDefault();
             Watch();
             Estimate();
@@ -60,8 +66,8 @@ public sealed partial class Workspace
     {
         if (!CanPrint || details == null)
             throw new InvalidOperationException("Select a valid draft first.");
-        var next = new QueueProfile(details.Name, changes);
-        if (!confirm("Replace the queue profile with these explicit overrides?\n" + JsonSerializer.Serialize(changes)))
+        var next = profile! with { Settings = changes };
+        if (!confirm($"Save only changed settings as defaults for {details.Name}?"))
             return;
         profiles.Save(next);
         profile = next;
@@ -105,6 +111,8 @@ public sealed partial class Workspace
      .Concat(caps.Options.Select(x => $"{x.Feature}\n{x.Token}   {x.Constraint ?? "available"}")));
     });
 
+    private readonly Dictionary<OrderItem, PrintJobRecord> recoverySources = new();
+
     private static Task Dispatch(Action action)
     {
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -122,83 +130,143 @@ public sealed partial class Workspace
         return completion.Task;
     }
 
-    [RelayCommand]
-    private async Task Print()
+    private OrderItem? OpenSource(OrderItem file, out byte[]? plain)
     {
-        if (!CanPrint || Item == null || details == null || profile == null || quote == null)
-            return;
-        var file = Item;
-        var queue = details;
-        var saved = profile;
-        var approved = quote;
-        var rules = policy;
-        var overrides = changes;
-        if (!confirm($"Print {file.FileName} on {queue.Name}?\n{Summary}\n{Price}\n{RateSource}\nConfirm the price and print now."))
-            return;
-        Ready = false;
+        plain = null;
+        if (!file.Locked) return file;
+        plain = Unlock?.Invoke(LockedPdf.Read(file.OriginalPdf.AsSpan()));
+        if (plain == null) return null;
+        return pdf.Load(file.FileName, ImmutableCollectionsMarshal.AsImmutableArray(plain), file.Request)
+            with { FileKey = file.FileKey };
+    }
+
+    public void Preview(Action<EffectiveConfig, ProcessedPdf> display) => Guard(() =>
+    {
+        if (Item == null || details == null || profile == null || !CanPrint) return;
+        byte[]? plain = null;
+        ProcessedPdf? result = null;
         try
         {
-            Status = "Preparing the original PDF…";
-            var job = await Task.Run(() => submission.Confirm(Guid.NewGuid(), queue, saved, file, overrides, rules, approved));
-            // Persist the dispatch decision before Windows can receive any pages.
-            if (!Report(file, "PROCESSING", job.Price.NewPrice))
+            var source = OpenSource(Item, out plain);
+            if (source == null) return;
+            var config = ConfigPrecedenceResolver.Resolve(details, profile, source, changes);
+            result = pdf.Process(source, config);
+            display(config, result);
+        }
+        finally
+        {
+            if (plain != null) CryptographicOperations.ZeroMemory(plain);
+            if (result != null) CryptographicOperations.ZeroMemory(ImmutableCollectionsMarshal.AsArray(result.Bytes)!);
+        }
+    });
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private async Task Print()
+    {
+        if (!CanPrint || Item == null || Order == null || details == null || profile == null) return;
+        var file = Item;
+        var order = Order;
+        var queue = details;
+        var saved = profile;
+        var rules = policy;
+        var overrides = changes;
+        if (!busy.Add(file)) return;
+        Estimate();
+        UpdateActivity();
+        try
+        {
+            await dispatch.Run(queue.Name, async () =>
             {
-                Status = "Print stopped. Could not save the order status.";
-                return;
-            }
-            frozen.Add(file, job);
-            Estimate();
-            Status = "Sending to Windows…";
-            await Dispatch(() => submission.Submit(job.Id));
-            states[file] = Status = "Sent to Windows. Verify output before marking done.";
+                byte[]? plain = null;
+                PrintJobRecord? job = null;
+                try
+                {
+                    var source = OpenSource(file, out plain);
+                    if (source == null) return;
+                    var config = ConfigPrecedenceResolver.Resolve(queue, saved, source, overrides);
+                    var original = file.QuotedPrice ?? pricing.Original(source, rules).NewPrice;
+                    var approved = pricing.Estimate(config, rules, original);
+                    if (!confirm($"Print {order.Label} · {file.FileName} on {queue.Name}?\n" +
+                        $"{config.Paper.DisplayName} · {Friendly(config.ColorMode)} · {Friendly(config.Sides)} · {config.Orientation}\n" +
+                        $"{config.Pages.Length} pages · {config.PagesPerSheet}-up · {config.Copies} copies · {approved.TotalSheets} sheets\n" +
+                        $"₹{approved.OldPrice:0.##} → ₹{approved.NewPrice:0.##}\nConfirm the price and print now.")) return;
+                    Status = $"Preparing {order.Label}…";
+                    job = await Task.Run(() => submission.Confirm(Guid.NewGuid(), queue, saved, source, overrides, rules, approved));
+                    var record = job with { Pdf = job.Pdf with { Bytes = [] } };
+                    var key = studentItems.TryGetValue(file, out var student) ? student.Key : null;
+                    await Task.Run(() => journal.Save(new(order.OrderId, order.TokenId, order.CustomerName, key, file, record)));
+                    if (!Report(file, "PROCESSING", job.Price.NewPrice))
+                    {
+                        journal.Remove(record.Id);
+                        throw new IOException("Could not save order status.");
+                    }
+                    frozen.Add(file, record);
+                    if (recoverySources.Remove(file, out var old)) journal.Remove(old.Id);
+                    deliveries[file] = Delivery.Sending;
+                    Status = $"Sending {order.Label} to {queue.Name}…";
+                    await Dispatch(() => submission.Submit(record.Id));
+                    deliveries[file] = Delivery.SentToPrinter;
+                    states[file] = Status = "Sent to printer · verify the output";
+                }
+                finally
+                {
+                    if (plain != null) CryptographicOperations.ZeroMemory(plain);
+                    if (job != null)
+                    {
+                        submission.Forget(job.Id);
+                        CryptographicOperations.ZeroMemory(ImmutableCollectionsMarshal.AsArray(job.Pdf.Bytes)!);
+                    }
+                }
+            }, lifetime.Token);
         }
         catch (Exception e)
         {
-            if (frozen.ContainsKey(file)) Report(file, "FAILED");
-            states[file] = Status = (frozen.ContainsKey(file) ? "Check the spooler before recovery. " : "Preparation failed. ") + e.Message;
+            if (frozen.ContainsKey(file))
+            {
+                deliveries[file] = Delivery.NeedsAttention;
+                Report(file, "FAILED");
+            }
+            states[file] = Status = (frozen.ContainsKey(file) ? "Check output · " : "") + e.Message;
         }
-        finally { Ready = true; }
+        finally { busy.Remove(file); Estimate(); UpdateActivity(); }
     }
 
-    [RelayCommand]
-    private void Recover(string action) => Guard(() =>
+    public void Recover(RecoveryCard card, string action, string page, string? target) => Guard(() =>
     {
-        if (Item == null || !CanRecover)
-            return;
-        var job = frozen[Item];
-        var plan = RecoveryService.Plan(job, Enum.Parse<RecoveryAction>(action), int.TryParse(FromPage, out int n) ? n : null, Printer);
+        if (busy.Contains(card.File) || !deliveries.GetValueOrDefault(card.File).NeedsRecovery()) return;
+        var job = frozen.GetValueOrDefault(card.File) ?? recoverySources[card.File];
+        var plan = RecoveryService.Plan(job, Enum.Parse<RecoveryAction>(action), int.TryParse(page, out int n) ? n : null, target);
         if (plan.Done)
         {
-            if (confirm("Mark this file done after verifying the output?"))
-            {
-                if (!Report(Item, "READY")) return;
-                states[Item] = Status = "Done";
-                Estimate();
-            }
-            return;
+            if (!confirm($"Mark {card.Order.Label} · {card.File.FileName} done after verifying output?")) return;
+            Verify(card.File);
         }
-        if (!confirm("Create a new recovery draft? Check for duplicate output first. Printing requires another confirmation."))
-            return;
-        var recovery = Item with
+        else
         {
-            QuotedPrice = job.Price.NewPrice,
-            FileKey = Item.FileKey + "-" + Guid.NewGuid().ToString("N")
-        };
-        edits[recovery] = plan.Changes;
-        if (studentItems.TryGetValue(Item, out var source)) studentItems[recovery] = source;
-        var next = Order! with
-        {
-            Items = Order!.Items.Add(recovery)
-        };
-        Orders[Orders.IndexOf(Order!)] = next;
-        Order = next;
-        Printer = plan.Printer;
-        Item = recovery;
-        Status = "Recovery draft · review and confirm before printing.";
+            if (!Queues.Contains(plan.Printer)) throw new InvalidOperationException("Printer unavailable. Choose Move to printer.");
+            if (!confirm("Create a recovery draft? Check for duplicate output first. Printing requires another confirmation.")) return;
+            Order = card.Order;
+            Item = card.File;
+            Printer = plan.Printer;
+            edits[card.File] = plan.Changes;
+            changes = plan.Changes;
+            populating = true;
+            Copies = changes.Copies?.ToString() ?? "";
+            Range = changes.PageRange ?? "";
+            populating = false;
+            frozen.Remove(card.File);
+            states[card.File] = "Recovery draft · awaiting confirmation";
+            recoverySources[card.File] = job;
+            BuildFields();
+            Status = "Recovery draft · review and confirm before printing.";
+        }
+        Estimate();
+        UpdateActivity();
     });
 
     public void Dispose()
     {
+        cleanup.Stop();
         monitor.Alert -= Alert;
         lifetime.Cancel();
         watching?.Dispose();
