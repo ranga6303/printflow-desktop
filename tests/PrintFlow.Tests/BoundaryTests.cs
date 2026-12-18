@@ -60,6 +60,31 @@ public sealed class BoundaryTests(ITestOutputHelper log)
     });
 
     [Fact]
+    public Task DriverSubstitutionsReportEveryDifference() => OnSta(() =>
+    {
+        var expected = new Dictionary<string, string>
+        {
+            ["PageOutputColor"] = "Color", ["DocumentDuplex"] = "TwoSidedLongEdge", ["PageMediaSize"] = "ISOA4"
+        };
+        var actual = new Dictionary<string, string> { ["PageOutputColor"] = "Grayscale", ["PageMediaSize"] = "ISOA4" };
+        var result = new PrintTicket
+        {
+            PageOrientation = PageOrientation.Landscape, CopyCount = 2, PagesPerSheet = 4, PageScalingFactor = 85
+        };
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            TicketSettings.CheckSubstitutions(expected, actual, PageOrientation.Portrait, 3, result));
+        Assert.Contains("PageOutputColor: Color → Grayscale", error.Message);
+        Assert.Contains("DocumentDuplex: TwoSidedLongEdge → (missing)", error.Message);
+        Assert.DoesNotContain("PageMediaSize", error.Message);
+        Assert.Contains("PageOrientation: Portrait → Landscape", error.Message);
+        Assert.Contains("CopyCount: 3 → 2", error.Message);
+        Assert.Contains("PagesPerSheet: 1 → 4", error.Message);
+        Assert.Contains("PageScalingFactor: 100 → 85", error.Message);
+
+        TicketSettings.CheckSubstitutions(expected, expected, null, 1, new PrintTicket());
+    });
+
+    [Fact]
     public Task PreviewRendersWithoutPrinterDispatch() => OnSta(() =>
     {
         using var input = new PdfSharp.Pdf.PdfDocument();

@@ -92,10 +92,31 @@ internal static class TicketSettings
         doc.Save(stream);
         stream.Position = 0;
         var result = queue.MergeAndValidatePrintTicket(defaults, new PrintTicket(stream)).ValidatedPrintTicket;
-        var actual = Tokens(result);
-        if (expected.Any(kv => actual.GetValueOrDefault(kv.Key) != kv.Value) || result.PageOrientation != ticket.PageOrientation ||
-        (result.CopyCount ?? 1) != c.Copies || (result.PagesPerSheet ?? 1) != 1 || (result.PageScalingFactor ?? 100) != 100)
-            throw new InvalidOperationException("Driver substituted settings. Submission blocked.");
+        CheckSubstitutions(expected, Tokens(result), ticket.PageOrientation, c.Copies, result);
         return result;
+    }
+
+    internal static void CheckSubstitutions(IReadOnlyDictionary<string, string> expected,
+        IReadOnlyDictionary<string, string> actual, PageOrientation? orientation, int copies, PrintTicket result)
+    {
+        var mismatches = new List<string>();
+        foreach (var (field, requested) in expected)
+        {
+            var value = actual.GetValueOrDefault(field);
+            if (value != requested)
+                mismatches.Add($"{field}: {requested} → {value ?? "(missing)"}");
+        }
+        if (result.PageOrientation != orientation)
+            mismatches.Add($"PageOrientation: {orientation?.ToString() ?? "(missing)"} → {result.PageOrientation?.ToString() ?? "(missing)"}");
+        if ((result.CopyCount ?? 1) != copies)
+            mismatches.Add($"CopyCount: {copies} → {result.CopyCount ?? 1}");
+        if ((result.PagesPerSheet ?? 1) != 1)
+            mismatches.Add($"PagesPerSheet: 1 → {result.PagesPerSheet}");
+        if ((result.PageScalingFactor ?? 100) != 100)
+            mismatches.Add($"PageScalingFactor: 100 → {result.PageScalingFactor}");
+
+        if (mismatches.Count > 0)
+            throw new InvalidOperationException("Driver substituted settings. Submission blocked." +
+                Environment.NewLine + string.Join(Environment.NewLine, mismatches));
     }
 }
