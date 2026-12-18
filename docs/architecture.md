@@ -61,6 +61,20 @@ behind the head and intentionally paused jobs do not trigger progress alerts.
 Drivers can report zero pages until completion. Disappearance is an unknown
 outcome unless confirmed separately. An unavailable queue cannot prove delivery.
 
+Each queue supplies its own XML options. The ticket builder clones the
+selected option trees, moves namespace bindings to the ticket root and
+omits the capabilities-only constrained attribute. Namespace-qualified
+tokens are compared exactly. A missing output color is accepted only when
+both live capability probes show the same single B&W option. An explicit
+substitution always blocks submission.
+
+Switching a stopped job to a different queue opens a new draft. Native
+settings are resolved against the destination. Paper aliases use local
+names or dimensions within 2 mm on each axis. Replacing unavailable stock
+requires operator approval. The previous approved price remains visible
+until the operator confirms the new price. The original journal entry
+remains available until a replacement is confirmed or output is verified.
+
 The counter gates preparation and dispatch separately for each printer.
 Before calling Windows, the recovery journal records the frozen decision
 and source under a generated attempt ID. Locked sources contain only the

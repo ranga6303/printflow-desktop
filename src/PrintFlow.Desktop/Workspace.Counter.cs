@@ -23,7 +23,7 @@ public sealed partial class Workspace
     private readonly DailyTokens tokens = new(CounterStore.Root);
     private readonly IncomingOrders incomingStore = new(Path.Combine(CounterStore.Root, "incoming"));
     private readonly JsonImportantFormsStore forms = new();
-    private readonly RecoveryJournal journal = new();
+    private readonly RecoveryJournal journal;
     private readonly QueueDispatch dispatch = new();
     private readonly HashSet<OrderItem> busy = [];
     private readonly HashSet<OrderItem> verified = [];
@@ -130,6 +130,17 @@ public sealed partial class Workspace
         if (!Cards.SequenceEqual(next)) Cards = next;
     }
 
+    private bool CanRecover(OrderItem file, PrintJobRecord job)
+    {
+        if (busy.Contains(file) || !deliveries.GetValueOrDefault(file).NeedsRecovery()) return false;
+        return !StillPrinting(job);
+    }
+
+    private bool StillPrinting(PrintJobRecord job) =>
+        snapshots.TryGetValue(job.Printer, out var snapshot) && snapshot.Jobs.Any(row =>
+            row.Document.Contains(job.Id.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
+            JobHealth.Badge(row) is "Printing" or "Spooling");
+
     private string? Problem(PrintJobRecord job)
     {
         if (!Queues.Contains(job.Printer)) return "Printer missing · verify USB queue";
@@ -168,7 +179,7 @@ public sealed partial class Workspace
                 rows.Add(new(s.Queue, s.State == PrinterState.NeedsAttention ? "Needs attention" : s.State.ToString(), s.Error ?? "", true));
         }
         Activity = rows.OrderByDescending(x => x.Urgent).ToArray();
-        var latest = Orders.SelectMany(o => o.Items.Where(f => !busy.Contains(f) && deliveries.GetValueOrDefault(f).NeedsRecovery())
+        var latest = Orders.SelectMany(o => o.Items.Where(f => deliveries.GetValueOrDefault(f).NeedsRecovery() && CanRecover(f, frozen.GetValueOrDefault(f) ?? recoverySources[f]))
             .Select(f =>
             {
                 var job = frozen.GetValueOrDefault(f) ?? recoverySources[f];

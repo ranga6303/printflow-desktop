@@ -41,6 +41,7 @@ public sealed partial class Workspace
             studentItems.Remove(f);
             states.Remove(f);
             edits.Remove(f);
+            editOrigins.Remove(f);
             initial.Remove(f);
             verified.Remove(f);
             deliveries.Remove(f);
@@ -53,6 +54,8 @@ public sealed partial class Workspace
 
     private void Verify(OrderItem file)
     {
+        if (frozen.TryGetValue(file, out var active) && !CanRecover(file, active))
+            throw new InvalidOperationException("Wait until printing stops before verifying the output.");
         if (!Report(file, "READY")) return;
         if (recoverySources.Remove(file, out var previous)) frozen[file] = previous;
         if (frozen.TryGetValue(file, out var job)) journal.Remove(job.Id);

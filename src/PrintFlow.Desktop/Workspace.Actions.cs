@@ -113,6 +113,45 @@ public sealed partial class Workspace
 
     private readonly Dictionary<OrderItem, PrintJobRecord> recoverySources = new();
 
+    private readonly Dictionary<OrderItem, (string Printer, PaperSizeSpec? Paper)> editOrigins = new();
+
+    private void RemapDraft(PaperSizeSpec? previous)
+    {
+        var target = details!.Capabilities;
+        changes = RecoveryService.Remap(changes, previous, target);
+        if (Item != null && recoverySources.TryGetValue(Item, out var prior) &&
+            prior.Overrides.Binding == null && changes.Binding == prior.Config.Sides)
+            changes = changes with { Binding = null };
+        if (previous == null || target.ResolvePaper(changes.PaperSize) != null) return;
+        var alternative = target.ResolvePaper("A4") ?? target.Papers.FirstOrDefault(p => p.StudentId != null);
+        if (alternative != null && confirm($"{previous} is unavailable on {details.Name}.\nUse {alternative} for this draft?"))
+            changes = changes with { PaperSize = alternative.Key };
+    }
+
+    private void OpenRecoveryDraft(OrderItem file, PrintJobRecord job, OperatorOverrides draft)
+    {
+        if (details == null || staleDetails || !CanRecover(file, job)) return;
+        changes = draft;
+        if (details.Name != job.Printer)
+        {
+            // An automatic edge must use the destination calibration, not the old driver's edge.
+            changes = changes with { Binding = job.Overrides.Binding };
+            RemapDraft(job.Config.Paper);
+        }
+        initial[file] = job.Price.NewPrice;
+        edits[file] = changes;
+        editOrigins.Remove(file);
+        populating = true;
+        Copies = changes.Copies?.ToString() ?? "";
+        Range = changes.PageRange ?? "";
+        populating = false;
+        frozen.Remove(file);
+        recoverySources[file] = job;
+        states[file] = Status = "Recovery draft · check for duplicate output before confirming.";
+        BuildFields();
+        UpdateActivity();
+    }
+
     private static Task Dispatch(Action action)
     {
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -181,10 +220,13 @@ public sealed partial class Workspace
                 PrintJobRecord? job = null;
                 try
                 {
+                    if (recoverySources.TryGetValue(file, out var previous) && StillPrinting(previous))
+                        throw new InvalidOperationException("The original job is still printing.");
                     var source = OpenSource(file, out plain);
                     if (source == null) return;
                     var config = ConfigPrecedenceResolver.Resolve(queue, saved, source, overrides);
-                    var original = file.QuotedPrice ?? pricing.Original(source, rules).NewPrice;
+                    var original = initial.TryGetValue(file, out var priorPrice) ? priorPrice :
+                        file.QuotedPrice ?? pricing.Original(source, rules).NewPrice;
                     var approved = pricing.Estimate(config, rules, original);
                     if (!confirm($"Print {order.Label} · {file.FileName} on {queue.Name}?\n" +
                         $"{config.Paper.DisplayName} · {Friendly(config.ColorMode)} · {Friendly(config.Sides)} · {config.Orientation}\n" +
@@ -235,6 +277,7 @@ public sealed partial class Workspace
     {
         if (busy.Contains(card.File) || !deliveries.GetValueOrDefault(card.File).NeedsRecovery()) return;
         var job = frozen.GetValueOrDefault(card.File) ?? recoverySources[card.File];
+        if (!CanRecover(card.File, job)) throw new InvalidOperationException("This job is still printing.");
         var plan = RecoveryService.Plan(job, Enum.Parse<RecoveryAction>(action), int.TryParse(page, out int n) ? n : null, target);
         if (plan.Done)
         {
@@ -247,18 +290,14 @@ public sealed partial class Workspace
             if (!confirm("Create a recovery draft? Check for duplicate output first. Printing requires another confirmation.")) return;
             Order = card.Order;
             Item = card.File;
-            Printer = plan.Printer;
-            edits[card.File] = plan.Changes;
-            changes = plan.Changes;
-            populating = true;
-            Copies = changes.Copies?.ToString() ?? "";
-            Range = changes.PageRange ?? "";
-            populating = false;
-            frozen.Remove(card.File);
-            states[card.File] = "Recovery draft · awaiting confirmation";
-            recoverySources[card.File] = job;
-            BuildFields();
-            Status = "Recovery draft · review and confirm before printing.";
+            selectingRecovery = true;
+            try
+            {
+                if (Printer == plan.Printer) Inspect();
+                else Printer = plan.Printer;
+            }
+            finally { selectingRecovery = false; }
+            OpenRecoveryDraft(card.File, job, plan.Changes);
         }
         Estimate();
         UpdateActivity();

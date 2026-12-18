@@ -110,8 +110,10 @@ public sealed partial class Workspace : ObservableObject, IDisposable
     }
 
     public Workspace(IPrinter printers, IDevModeService preferences, ISpoolerMonitor monitor, IQueueProfileStore profiles,
-    ICapabilityParser parser, IPdfProcessor pdf, IOrderApiClient? api, Func<nint> owner, Func<string, bool> confirm)
+    ICapabilityParser parser, IPdfProcessor pdf, IOrderApiClient? api, Func<nint> owner, Func<string, bool> confirm,
+    Infrastructure.Storage.RecoveryJournal? recoveryJournal = null)
     {
+        journal = recoveryJournal ?? new();
         this.printers = printers;
         this.preferences = preferences;
         this.monitor = monitor;
@@ -137,6 +139,8 @@ public sealed partial class Workspace : ObservableObject, IDisposable
         var value = statusCache.Probe(snapshot.Queue, snapshot.Error == null ? snapshot : null, out var stale);
         snapshots[snapshot.Queue] = value ?? snapshot;
         if (stale) staleQueues.Add(snapshot.Queue); else staleQueues.Remove(snapshot.Queue);
+        if (Item != null && recoverySources.TryGetValue(Item, out var prior) && prior.Printer == snapshot.Queue)
+            Estimate();
         UpdateActivity();
     }
     private void ShowProgress() => UpdateActivity();
@@ -184,7 +188,17 @@ public sealed partial class Workspace : ObservableObject, IDisposable
             Status = "No installed queues found.";
     });
 
-    partial void OnPrinterChanged(string? value) => Inspect();
+    private bool selectingRecovery;
+    partial void OnPrinterChanged(string? value)
+    {
+        Inspect();
+        if (!selectingRecovery && details != null && !staleDetails && Item is { } file &&
+            frozen.TryGetValue(file, out var job) && job.Printer != value && CanRecover(file, job))
+        {
+            var move = RecoveryService.Plan(job, RecoveryAction.MoveToPrinter, printer: value);
+            OpenRecoveryDraft(file, job, move.Changes);
+        }
+    }
     private void Inspect()
     {
         Calibration = [];
@@ -254,6 +268,8 @@ public sealed partial class Workspace : ObservableObject, IDisposable
         if (details != null && Item != null)
         {
             var c = details.Capabilities;
+            if (!frozen.ContainsKey(Item) && editOrigins.TryGetValue(Item, out var origin) && origin.Printer != details.Name)
+                RemapDraft(origin.Paper);
             IEnumerable<Choice> Native(params string[] names) => c.For(names).Select(x => new Choice(x.Label, x.Token));
             IEnumerable<Choice> Values<T>(IEnumerable<T> values) => values.Select(v => new Choice(Friendly(v!), v));
             Fields = [
@@ -282,7 +298,8 @@ public sealed partial class Workspace : ObservableObject, IDisposable
         CanPrint = false;
         quote = null;
         Price = "₹ —";
-        Editable = Item != null && !frozen.ContainsKey(Item) && !busy.Contains(Item) && !verified.Contains(Item);
+        Editable = Item != null && !frozen.ContainsKey(Item) && !busy.Contains(Item) && !verified.Contains(Item)
+            && (!recoverySources.TryGetValue(Item, out var prior) || CanRecover(Item, prior));
         Summary = "Select a printer and a file.";
         if (Item == null)
             return;
@@ -299,7 +316,12 @@ public sealed partial class Workspace : ObservableObject, IDisposable
                 Copies = string.IsNullOrWhiteSpace(Copies) ? null : int.Parse(Copies),
                 PageRange = string.IsNullOrWhiteSpace(Range) ? null : Range
             };
-            edits[Item] = changes;
+            if (Editable)
+            {
+                edits[Item] = changes;
+                if (details != null)
+                    editOrigins[Item] = (details.Name, details.Capabilities.ResolvePaper(changes.PaperSize));
+            }
             if (details == null || profile == null)
                 return;
             if (!Editable || staleDetails)

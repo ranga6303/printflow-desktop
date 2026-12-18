@@ -58,6 +58,34 @@ public sealed class JobSubmissionService(IPdfProcessor processor, IPricingPolicy
 }
 public static class RecoveryService
 {
+    public static OperatorOverrides Remap(OperatorOverrides draft, PaperSizeSpec? previous, PrinterCapabilities target)
+    {
+        string? Map(string? token, params string[] features)
+        {
+            if (token == null) return null;
+            var match = target.Find(token, features);
+            if (match != null) return match.Token;
+            var local = token[(token.LastIndexOf('}') + 1)..];
+            var candidates = target.For(features).Where(o => o.Token.EndsWith("}" + local, StringComparison.Ordinal)).Take(2).ToArray();
+            return candidates.Length == 1 ? candidates[0].Token : null;
+        }
+
+        var paper = target.ResolvePaper(draft.PaperSize);
+        if (previous != null)
+        {
+            paper = target.Papers.FirstOrDefault(p => p.Key == previous.Key && p.StudentId == previous.StudentId)
+                ?? target.ResolvePaper(previous.StudentId)
+                ?? target.Papers.FirstOrDefault(p => p.MatchesDimensions(previous.WidthMicrons, previous.HeightMicrons));
+        }
+        return draft with
+        {
+            PaperSize = paper?.Key ?? previous?.StudentId ?? previous?.Id,
+            Tray = Map(draft.Tray, "PageInputBin", "JobInputBin"),
+            PaperType = Map(draft.PaperType, "PageMediaType"),
+            Quality = Map(draft.Quality, "PageOutputQuality")
+        };
+    }
+
     public static RecoveryPlan Plan(PrintJobRecord job, RecoveryAction action, int? page = null, string? printer = null)
     {
         var c = job.Config;

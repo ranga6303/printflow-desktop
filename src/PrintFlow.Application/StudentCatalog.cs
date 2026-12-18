@@ -34,7 +34,7 @@ public sealed class StudentCatalog(QueueDetails[] queues, ShopPolicy policy)
                 "IndianLegal" => "Legal (India)",
                 "NorthAmericaLegal" => "Legal (North America)",
                 _ => "A4"
-            }, p.WidthMicrons / 1000m, p.HeightMicrons / 1000m)).ToArray();
+            }, PaperSizeSpec.ByName(p.StudentId!).Width / 1000m, PaperSizeSpec.ByName(p.StudentId!).Height / 1000m)).ToArray();
         return new
         {
             shopId, shopName,

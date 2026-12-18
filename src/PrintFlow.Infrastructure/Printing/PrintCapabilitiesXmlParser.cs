@@ -20,6 +20,16 @@ public sealed class PrintCapabilitiesXmlParser : ICapabilityParser
     .FirstOrDefault(x => x != "" && x != $"{{{Keywords}}}None" && x != "{}None");
     private static string? Property(XElement o, string key) => o.Elements().FirstOrDefault(e => Local(Name(e)) == key)?.Element(Framework + "Value")?.Value;
 
+    // QName-valued attributes (including xsi:type) depend on declarations outside the option.
+    private static string Snapshot(XElement option)
+    {
+        var clone = new XElement(option);
+        foreach (var declaration in option.Ancestors().Attributes().Where(a => a.IsNamespaceDeclaration))
+            if (clone.Attribute(declaration.Name) == null)
+                clone.Add(new XAttribute(declaration));
+        return clone.ToString(SaveOptions.DisableFormatting);
+    }
+
     public PrinterCapabilities Parse(Stream xml)
     {
         using var reader = XmlReader.Create(xml, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 16000000 });
@@ -39,7 +49,7 @@ public sealed class PrintCapabilitiesXmlParser : ICapabilityParser
             var id = Local(token);
             string? constraint = group.Select(Constraint).FirstOrDefault(x => x != null);
             string label = Property(o, "DisplayName") ?? id;
-            options.Add(new(feature, token, label, constraint));
+            options.Add(new(feature, token, label, constraint, Snapshot(o)));
             if (constraint != null)
                 continue;
             switch (Local(feature))
@@ -56,8 +66,10 @@ public sealed class PrintCapabilitiesXmlParser : ICapabilityParser
                         bindings[token] = side;
                     break;
                 case "PageMediaSize":
-                    if (int.TryParse(Property(o, "MediaSizeWidth"), out var w) && w > 0 && int.TryParse(Property(o, "MediaSizeHeight"), out var h) && h > 0)
-                        papers.Add(new(id, token[1..token.LastIndexOf('}')], label, w, h));
+                    var standard = PaperSizeSpec.ByName(id);
+                    if (!int.TryParse(Property(o, "MediaSizeWidth"), out var w) || w <= 0) w = standard.Width;
+                    if (!int.TryParse(Property(o, "MediaSizeHeight"), out var h) || h <= 0) h = standard.Height;
+                    if (w > 0 && h > 0) papers.Add(new(id, token[1..token.LastIndexOf('}')], label, w, h));
                     break;
             }
         }
