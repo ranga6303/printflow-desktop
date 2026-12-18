@@ -47,6 +47,7 @@ internal static class TicketSettings
         var ticket = defaults.Clone();
         ticket.CopyCount = c.Copies;
         ticket.PagesPerSheet = 1;
+        if (c.ForceNoDriverScaling) ticket.PageScalingFactor = 100;
         ticket.PageOrientation = c.Orientation == Orientation.Landscape ? PageOrientation.Landscape : PageOrientation.Portrait;
         var doc = Document(ticket);
         var root = doc.Root!;

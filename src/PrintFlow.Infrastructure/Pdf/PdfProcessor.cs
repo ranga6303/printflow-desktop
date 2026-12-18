@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using PdfSharp.Drawing;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.IO;
@@ -7,17 +8,27 @@ public sealed class PdfProcessor : IPdfProcessor
 {
     public OrderItem Load(string name, ImmutableArray<byte> original, StudentRequest request)
     {
-        using var input = new MemoryStream(original.ToArray());
-        using var doc = PdfReader.Open(input, PdfDocumentOpenMode.Import);
+        using var input = new MemoryStream(ImmutableCollectionsMarshal.AsArray(original)!, false);
+        using var doc = Open(input);
         if (doc.PageCount == 0)
             throw new InvalidDataException("Empty PDF.");
         var first = doc.Pages[0];
         bool landscape = (first.Width.Point > first.Height.Point) ^ (Math.Abs(first.Rotate) % 180 == 90);
         return new(Guid.NewGuid().ToString("N"), name, request, original, doc.PageCount, landscape ? Orientation.Landscape : Orientation.Portrait);
     }
+    private static PdfDocument Open(Stream input)
+    {
+        try { return PdfReader.Open(input, PdfDocumentOpenMode.Import); }
+        catch (Exception e) when (e.Message.Contains("password", StringComparison.OrdinalIgnoreCase) ||
+                                  e.Message.Contains("encrypt", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException("This PDF has built-in password protection. Open it and export an unlocked PDF first.");
+        }
+    }
+
     public ProcessedPdf Process(OrderItem item, EffectiveConfig c)
     {
-        using var input = new MemoryStream(item.OriginalPdf.ToArray());
+        using var input = new MemoryStream(ImmutableCollectionsMarshal.AsArray(item.OriginalPdf)!, false);
         using var form = XPdfForm.FromStream(input);
         using var output = new PdfDocument();
         double width = c.Paper.WidthMicrons * 72d / 25400, height = c.Paper.HeightMicrons * 72d / 25400;
@@ -54,7 +65,11 @@ public sealed class PdfProcessor : IPdfProcessor
         }
         using var result = new MemoryStream();
         int impressions = output.PageCount;
-        output.Save(result, false);
-        return new([.. result.ToArray()], impressions, new(c.Orientation));
+        try
+        {
+            output.Save(result, false);
+            return new(ImmutableCollectionsMarshal.AsImmutableArray(result.ToArray()), impressions, new(c.Orientation));
+        }
+        finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(result.GetBuffer()); }
     }
 }

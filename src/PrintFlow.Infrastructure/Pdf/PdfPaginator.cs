@@ -6,29 +6,30 @@ using System.Windows.Media.Imaging;
 namespace PrintFlow.Infrastructure.Pdf;
 
 // PDFium retains the original pointer until the document is closed.
-internal sealed class PdfPaginator : DocumentPaginator, IDisposable
+public sealed class PdfPaginator : DocumentPaginator, IDisposable
 {
     private static readonly object Gate = new();
     private GCHandle data;
     private nint document;
     static PdfPaginator() => FPDF_InitLibrary();
-    public PdfPaginator(PrintJobRecord job)
+    public PdfPaginator(PrintJobRecord job) : this(job.Config, job.Pdf) { }
+    public PdfPaginator(EffectiveConfig config, ProcessedPdf pdf)
     {
-        double w = job.Config.Paper.WidthMicrons * 96d / 25400, h = job.Config.Paper.HeightMicrons * 96d / 25400;
-        if ((w > h) != (job.Config.Orientation == Orientation.Landscape))
+        double w = config.Paper.WidthMicrons * 96d / 25400, h = config.Paper.HeightMicrons * 96d / 25400;
+        if ((w > h) != (config.Orientation == Orientation.Landscape))
             (w, h) = (h, w);
         PageSize = new(w, h);
-        var bytes = job.Pdf.Bytes.ToArray();
+        var bytes = System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsArray(pdf.Bytes)!;
         data = GCHandle.Alloc(bytes, GCHandleType.Pinned);
         try
         {
             lock (Gate)
             {
                 document = FPDF_LoadMemDocument64(data.AddrOfPinnedObject(), (nuint)bytes.Length, 0);
-                if (document == 0 || FPDF_GetPageCount(document) != job.Pdf.Impressions)
+                if (document == 0 || FPDF_GetPageCount(document) != pdf.Impressions)
                     throw new InvalidDataException("Processed PDF failed verification.");
             }
-            PageCount = job.Pdf.Impressions;
+            PageCount = pdf.Impressions;
         }
         catch { Dispose(); throw; }
     }
@@ -50,6 +51,14 @@ internal sealed class PdfPaginator : DocumentPaginator, IDisposable
         if ((long)width * height > 40000000)
             throw new InvalidOperationException("Sheet exceeds raster limit.");
         var pixels = new byte[checked(width * height * 4)];
+        try
+        {
+            return Render(pageNumber, width, height, pixels);
+        }
+        finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(pixels); }
+    }
+    private DocumentPage Render(int pageNumber, int width, int height, byte[] pixels)
+    {
         Array.Fill(pixels, (byte)255);
         lock (Gate)
         {

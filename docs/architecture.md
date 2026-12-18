@@ -61,6 +61,13 @@ behind the head and intentionally paused jobs do not trigger progress alerts.
 Drivers can report zero pages until completion. Disappearance is an unknown
 outcome unless confirmed separately. An unavailable queue cannot prove delivery.
 
+The counter gates preparation and dispatch separately for each printer.
+Before calling Windows, the recovery journal records the frozen decision
+and source under a generated attempt ID. Locked sources contain only the
+encrypted envelope. Imposed pages are omitted. Restoring a journal entry
+cannot dispatch it. New recovery attempts require confirmation and replace
+the previous record. The journal is removed on verified completion.
+
 Mark Done is an operator decision. Reprint Full, Reprint from Page and Move
 to Printer create new drafts. Page X refers to an original page in the
 approved sequence. Verify physical output and remaining copies before printing.

@@ -2,10 +2,10 @@ namespace PrintFlow.Application;
 
 public static class DuplexEdgeResolver
 {
-    public static Sides Resolve(Orientation sheet) => sheet switch
+    public static Sides Resolve(Orientation sheet, bool invert = false) => sheet switch
     {
-        Orientation.Portrait => Sides.TwoSidedLongEdge,
-        Orientation.Landscape => Sides.TwoSidedShortEdge,
+        Orientation.Portrait => invert ? Sides.TwoSidedShortEdge : Sides.TwoSidedLongEdge,
+        Orientation.Landscape => invert ? Sides.TwoSidedLongEdge : Sides.TwoSidedShortEdge,
         _ => throw new ArgumentException("Resolve sheet orientation first.")
     };
 }
@@ -15,7 +15,7 @@ public static class ConfigPrecedenceResolver
     {
         if (queue.Name != profile.Queue)
             throw new InvalidOperationException("Profile belongs to another queue.");
-        var c = queue.Capabilities;
+        var c = profile.Filter(queue).Capabilities;
         var d = queue.Defaults;
         var p = profile.Settings;
         var s = item.Request;
@@ -35,20 +35,20 @@ public static class ConfigPrecedenceResolver
         if (sheet == Orientation.Auto)
             sheet = n == 2 ? (item.SourceOrientation == Orientation.Landscape ? Orientation.Portrait : Orientation.Landscape) : item.SourceOrientation;
 
-        static Sides? Binding(OperatorOverrides settings, Orientation sheet)
+        Sides? Binding(OperatorOverrides settings, Orientation sheet)
         {
             if (settings.Binding != null && settings.Duplex != null && settings.Duplex == (settings.Binding == Sides.OneSided))
                 throw new ArgumentException("Inconsistent duplex settings.");
             return settings.Binding ?? (settings.Duplex switch
             {
-                true => DuplexEdgeResolver.Resolve(sheet),
+                true => DuplexEdgeResolver.Resolve(sheet, profile.InvertDuplexEdge == true),
                 false => Sides.OneSided,
                 _ => (Sides?)null
             });
         }
         var sides = Binding(o, sheet) ?? (s.Duplex switch
         {
-            true => DuplexEdgeResolver.Resolve(sheet),
+            true => DuplexEdgeResolver.Resolve(sheet, profile.InvertDuplexEdge == true),
             false => Sides.OneSided,
             _ => Binding(p, sheet) ?? Binding(d, sheet) ?? Sides.OneSided
         });
@@ -68,7 +68,7 @@ public static class ConfigPrecedenceResolver
         var pages = SelectPages(o.PageRange ?? s.PageRange ?? p.PageRange ?? d.PageRange ?? "ALL", item.PageCount);
         return new(color, sides, copies, paper, order == PageOrder.Reverse ? [.. pages.Reverse()] : pages, n, sheet,
         Option(o.Tray ?? p.Tray ?? d.Tray, "PageInputBin", "JobInputBin"), Option(o.PaperType ?? p.PaperType ?? d.PaperType, "PageMediaType"),
-        Option(o.Quality ?? p.Quality ?? d.Quality, "PageOutputQuality"), o.Scaling ?? p.Scaling ?? d.Scaling ?? Scaling.Fit, collate, order);
+        Option(o.Quality ?? p.Quality ?? d.Quality, "PageOutputQuality"), o.Scaling ?? p.Scaling ?? d.Scaling ?? Scaling.Fit, collate, order, profile.ForceNoDriverScaling == true);
     }
 
     public static ImmutableArray<int> SelectPages(string expression, int count)

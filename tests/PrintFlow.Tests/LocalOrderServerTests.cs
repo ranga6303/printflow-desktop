@@ -85,6 +85,34 @@ public class LocalOrderServerTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync("/api/orders", null)).StatusCode);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EncryptedUploadKeepsPricePendingUntilUnlock(bool inline)
+    {
+        await using var server = Start();
+        var received = new TaskCompletionSource<Order>(TaskCreationOptions.RunContinuationsAsynchronously);
+        server.OrderReceived += order => received.TrySetResult(order);
+        var envelope = new LockedPdf(new byte[32], new byte[16], new byte[12], 100000);
+        var metadata = new UploadMetadata("local", [new("key", "notes.pdf",
+            new("BW", "SIMPLEX", 1, "A4", "ALL", 1, "AUTO"), inline ? envelope : null)], "Ravi");
+        using var form = new MultipartFormDataContent();
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        if (!inline) form.Add(new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(envelope, json)), "files", "notes.pdf");
+        form.Add(new StringContent(JsonSerializer.Serialize(metadata, json), Encoding.UTF8, "application/json"), "order", "blob");
+        using var result = await client.PostAsync("/api/orders", form);
+        Assert.Equal(HttpStatusCode.Created, result.StatusCode);
+        var order = await received.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal("Ravi · #001", order.Label);
+        Assert.True(order.Items.Single().Locked);
+        var path = "/api/orders/" + order.OrderId;
+        var status = await client.GetStringAsync(path);
+        Assert.DoesNotContain("Ravi", status);
+        Assert.Equal(JsonValueKind.Null, JsonDocument.Parse(status).RootElement.GetProperty("finalPrice").ValueKind);
+        server.UpdateItem(order.OrderId, "key", "PROCESSING", 4);
+        Assert.Equal(4m, JsonDocument.Parse(await client.GetStringAsync(path)).RootElement.GetProperty("finalPrice").GetDecimal());
+    }
+
     [Fact]
     public async Task BrowserUploadPersistsOriginalsAndTracksOperatorUpdates()
     {

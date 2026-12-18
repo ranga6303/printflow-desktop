@@ -46,9 +46,11 @@ public sealed class JobSubmissionService(IPdfProcessor processor, IPricingPolicy
             throw new InvalidOperationException("Already confirmed.");
         return frozen;
     }
+    public void Forget(Guid attempt) => confirmed.TryRemove(attempt, out _);
+
     public void Submit(Guid attempt)
     {
-        var job = confirmed[attempt];
+        if (!confirmed.TryGetValue(attempt, out var job)) throw new InvalidOperationException("Unknown attempt.");
         if (!attempted.TryAdd(attempt, 0))
             throw new InvalidOperationException("Already attempted. Use recovery.");
         printer.Submit(job);

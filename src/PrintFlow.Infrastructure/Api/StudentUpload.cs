@@ -1,4 +1,5 @@
 using System.Net;
+using PrintFlow.Infrastructure.Pdf;
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Net.Http.Headers;
@@ -34,8 +35,8 @@ internal sealed record UploadRequest(string ColorMode, string Sides, int Copies,
     }
 }
 
-internal sealed record UploadItem(string FileKey, string FileName, UploadRequest Request);
-internal sealed record UploadMetadata(string ShopId, UploadItem[] Items);
+internal sealed record UploadItem(string FileKey, string FileName, UploadRequest Request, LockedPdf? Encrypted = null);
+internal sealed record UploadMetadata(string ShopId, UploadItem[] Items, string? CustomerName = null);
 internal sealed record StudentUpload(UploadMetadata Order, List<(string Name, byte[] Data)> Files)
 {
     private const int MaxBytes = 64 * 1024 * 1024;
@@ -69,8 +70,6 @@ internal sealed record StudentUpload(UploadMetadata Order, List<(string Name, by
             {
                 remaining -= size;
                 if (remaining < 0) throw new InvalidDataException("Upload exceeds 64 MiB.");
-                if (field == "order" && data.Length + size > 128 * 1024)
-                    throw new InvalidDataException("Order JSON exceeds 128 KiB.");
                 data.Write(buffer, 0, size);
             }
             if (field == "order")
@@ -78,19 +77,34 @@ internal sealed record StudentUpload(UploadMetadata Order, List<(string Name, by
                 // Browser FormData assigns the JSON Blob a filename of "blob".
                 metadata = JsonSerializer.Deserialize<UploadMetadata>(data.ToArray(), Json)
                     ?? throw new InvalidDataException("Order JSON cannot be null.");
+                if (data.Length > 128 * 1024 && metadata.Items?.Any(x => x?.Encrypted != null) != true)
+                    throw new InvalidDataException("Order JSON exceeds 128 KiB.");
                 continue;
             }
             // FileNameStar already decodes RFC 5987 UTF-8. Decoding again would change literal % sequences.
             var name = BaseName(header.FileNameStar.Value ?? header.FileName.Value);
             if (!name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"Expected a .pdf extension: {name}");
-            if (!data.GetBuffer().AsSpan(0, (int)data.Length).StartsWith("%PDF-"u8))
+            if (!data.GetBuffer().AsSpan(0, (int)data.Length).StartsWith("%PDF-"u8) &&
+                !data.GetBuffer().AsSpan(0, (int)data.Length).StartsWith("{"u8))
                 throw new InvalidDataException($"Missing %PDF- header: {name}");
             files.Add((name, data.ToArray()));
         }
-        if (files.Count == 0) throw new InvalidDataException("Missing files part.");
+
         if (metadata == null) throw new InvalidDataException("Missing order part.");
         if (metadata.Items == null) throw new InvalidDataException("Missing order items.");
+        if (metadata.CustomerName is { } customer && (customer.Length > 80 || customer.Any(char.IsControl)))
+            throw new InvalidDataException("Customer name must fit on one line within 80 characters.");
+        if (metadata.Items.Length > 20) throw new InvalidDataException("More than 20 files.");
+        for (var index = 0; index < metadata.Items.Length; index++)
+        {
+            if (metadata.Items[index]?.Encrypted is { } envelope)
+            {
+                if (index > files.Count) throw new InvalidDataException("Missing file before encrypted item.");
+                files.Insert(index, (BaseName(metadata.Items[index].FileName), JsonSerializer.SerializeToUtf8Bytes(envelope)));
+            }
+        }
+        if (files.Count == 0) throw new InvalidDataException("Missing files part.");
         if (metadata.Items.Length != files.Count)
             throw new InvalidDataException($"File count mismatch: {files.Count} files for {metadata.Items.Length} items.");
         return new(metadata, files);
@@ -122,15 +136,26 @@ internal sealed record StudentUpload(UploadMetadata Order, List<(string Name, by
             if (item.FileKey.Length > 128) throw new InvalidDataException($"fileKey exceeds 128 characters for {name}.");
             if (!keys.Add(item.FileKey)) throw new InvalidDataException($"Duplicate fileKey for {name}.");
             var request = item.Request.ToDomain();
+            if (!bytes.AsSpan().StartsWith("%PDF-"u8))
+            {
+                if (!name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Encrypted file requires a .pdf filename.");
+                // Persist only the four public envelope fields, never arbitrary uploaded JSON.
+                try { bytes = JsonSerializer.SerializeToUtf8Bytes(LockedPdf.Read(bytes), Json); }
+                catch (JsonException) { throw new InvalidDataException("Invalid encrypted PDF envelope."); }
+                items.Add(new(item.FileKey, name, request, [.. bytes], 0, Orientation.Auto, Locked: true));
+                continue;
+            }
             OrderItem parsed;
             try { parsed = pdf.Load(name, ImmutableArray.CreateRange(bytes), request); }
+            catch (InvalidDataException) { throw; }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 throw new InvalidDataException($"Cannot read PDF: {name}", ex);
             }
             items.Add(catalog.Quote(parsed with { FileKey = item.FileKey }));
         }
-        return new("ord_" + Guid.NewGuid().ToString("N"), "A-" + Guid.NewGuid().ToString("N")[..10].ToUpperInvariant(),
-            items.MoveToImmutable());
+        return new("ord_" + Guid.NewGuid().ToString("N"), string.Empty,
+            items.MoveToImmutable(), Order.CustomerName?.Trim());
     }
 }

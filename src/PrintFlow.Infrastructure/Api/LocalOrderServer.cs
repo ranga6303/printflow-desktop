@@ -1,4 +1,5 @@
 using System.Net;
+using PrintFlow.Infrastructure.Storage;
 using System.Text.Json;
 
 namespace PrintFlow.Infrastructure.Api;
@@ -19,6 +20,7 @@ public sealed class LocalOrderServer : IAsyncDisposable
     private readonly Func<QueueDetails[]> discover;
     private readonly IPdfProcessor pdf;
     private readonly IncomingOrders orders;
+    private readonly DailyTokens tokens;
     private readonly HttpListener listener = new();
     private readonly CancellationTokenSource stopping = new();
     private readonly SemaphoreSlim slots = new(4);
@@ -33,8 +35,8 @@ public sealed class LocalOrderServer : IAsyncDisposable
         this.options = options;
         this.discover = discover;
         this.pdf = pdf;
-        orders = new(root ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "PrintFlow", "incoming"));
+        tokens = new(root ?? CounterStore.Root);
+        orders = new(root ?? Path.Combine(CounterStore.Root, "incoming"));
         var url = new Uri(options.Url);
         if (url.Scheme != "http" || !url.IsLoopback || url.AbsolutePath != "/" ||
             url.Query != "" || url.Fragment != "" || url.UserInfo != "" || options.AllowedOrigins == null ||
@@ -195,6 +197,7 @@ public sealed class LocalOrderServer : IAsyncDisposable
             return Error(400, "INVALID_ORDER", "Check the page range and available print options.");
         }
         token.ThrowIfCancellationRequested();
+        order = order with { TokenId = tokens.Next() };
         var saved = orders.Save(order);
         OrderReceived?.Invoke(order);
         return (201, saved.Created());

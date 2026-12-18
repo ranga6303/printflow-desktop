@@ -11,7 +11,7 @@ can connect without an Origin header. Treat order IDs as private lookup keys.
   JSON `order` part with shopId and items. Each item has fileKey, fileName
   and request (colorMode, sides, copies, paperSize, pageRange, pagesPerSheet,
   orientation). Up to 20 PDFs and 64 MiB total, including up to 128 KiB of
-  metadata. The server checks extension, signature, PDF parsing, ranges and
+  ordinary metadata. The server checks extension, signature, PDF parsing, ranges and
   queue support. A 201 response includes orderId, tokenId, status and items
   with fileName and status. Uploads never initiate printing.
 - `GET /api/orders/{orderId}` returns the same fields plus createdAt, updatedAt
@@ -21,6 +21,36 @@ can connect without an Origin header. Treat order IDs as private lookup keys.
   Only operator verification marks a file READY.
 
 Errors carry code and message. The listener has no operator or printer routes.
+
+## Customer names and locked uploads
+
+The optional order-level `customerName` accepts up to 80 characters on one
+line. Tokens are formatted as `#001`, `#002` and so on. The counter resets
+at local midnight. Always use the opaque orderId for lookup.
+
+For a locked item, keep the ordinary filename ending in .pdf and the same
+request. Use either a UTF-8 JSON envelope as the corresponding files part
+or put the envelope in `items[i].encrypted` and omit that files part.
+Remaining files parts follow item order. The overall 64 MiB limit includes
+base64 overhead. The 128 KiB metadata limit applies to orders without inline
+envelopes.
+
+```json
+{
+  "ciphertext": "<base64 ciphertext followed by 16-byte authentication tag>",
+  "salt": "<base64 16 to 64 random bytes>",
+  "iv": "<base64 12 random bytes>",
+  "iterations": 600000
+}
+```
+
+Use PBKDF2-HMAC-SHA256 over the UTF-8 password with 100000 to 2000000
+iterations and a 32-byte derived key. Encrypt PDF bytes with AES-256-GCM,
+a fresh IV and no additional authenticated data. Never send a password.
+The desktop authenticates and checks the PDF in memory at print time.
+Until all locked items have a confirmed price, finalPrice is null. The
+operator must approve before dispatch. Native password-protected PDF
+documents require an unlocked export before upload.
 
 # Remote shop API proposal
 

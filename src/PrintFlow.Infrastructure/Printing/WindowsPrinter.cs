@@ -10,6 +10,8 @@ public sealed class WindowsPrinter(ICapabilityParser parser) : IPrinter
         using var queues = server.GetPrintQueues([EnumeratedPrintQueueTypes.Local, EnumeratedPrintQueueTypes.Connections]);
         return queues.Select(q => q.FullName).Distinct().Order().ToArray();
     }
+    private readonly Storage.JsonQueueProfileStore profiles = new();
+    private readonly LastGood<QueueDetails> cache = new(TimeSpan.FromSeconds(30));
     public QueueDetails[] ActiveQueues()
     {
         using var server = new LocalPrintServer();
@@ -21,7 +23,9 @@ public sealed class WindowsPrinter(ICapabilityParser parser) : IPrinter
                 using var queue = Open(server, name);
                 queue.Refresh();
                 if (queue.IsOffline || queue.IsPaused || queue.IsInError || queue.IsPendingDeletion) continue;
-                active.Add(new(name, Capabilities(queue), TicketSettings.Read(queue.UserPrintTicket ?? queue.DefaultPrintTicket)));
+                var probe = new QueueDetails(name, Capabilities(queue), TicketSettings.Read(queue.UserPrintTicket ?? queue.DefaultPrintTicket));
+                var current = cache.Probe(name, probe.Capabilities.Papers.IsEmpty ? null : probe, out _);
+                if (current != null) active.Add(profiles.Load(name).Filter(current));
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
