@@ -114,16 +114,48 @@ public class LocalOrderServerTests : IDisposable
         Assert.Equal("READY", JsonDocument.Parse(await client.GetStringAsync(path)).RootElement.GetProperty("status").GetString());
     }
 
+    private async Task AssertInvalid(HttpContent form, string reason)
+    {
+        using var result = await client.PostAsync("/api/orders", form);
+        Assert.Equal(HttpStatusCode.BadRequest, result.StatusCode);
+        using var json = JsonDocument.Parse(await result.Content.ReadAsStringAsync());
+        Assert.Equal("INVALID_ORDER", json.RootElement.GetProperty("code").GetString());
+        Assert.Equal(reason, json.RootElement.GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task ExtendedFilenameIsDecodedOnceAndComparedWithQuotedMetadataBasename()
+    {
+        await using var server = Start();
+        using var form = Upload(("\"C:\\fakepath\\cafe\u0301 %20.pdf\"", Pdf()));
+        form.First().Headers.Remove("Content-Disposition");
+        form.First().Headers.TryAddWithoutValidation("Content-Disposition",
+            "form-data; name=\"files\"; filename=\"fallback.pdf\"; filename*=UTF-8''caf%C3%A9%20%2520.pdf");
+        using var result = await client.PostAsync("/api/orders", form);
+        Assert.Equal(HttpStatusCode.Created, result.StatusCode);
+        using var json = JsonDocument.Parse(await result.Content.ReadAsStringAsync());
+        Assert.Equal("café %20.pdf", json.RootElement.GetProperty("items")[0].GetProperty("fileName").GetString());
+    }
+
     [Fact]
     public async Task InvalidUploadsLeaveNoPartialOrder()
     {
         await using var server = Start();
         var bytes = Pdf();
-        foreach (var bad in new[] { ("bad.txt", bytes), ("bad.pdf", "text"u8.ToArray()), ("bad.pdf", "%PDF-invalid"u8.ToArray()) })
-        {
-            using var form = Upload(("notes.pdf", bytes), bad);
-            Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync("/api/orders", form)).StatusCode);
-        }
+        using var extension = Upload(("notes.pdf", bytes), ("bad.txt", bytes));
+        await AssertInvalid(extension, "Expected a .pdf extension: bad.txt");
+        using var signature = Upload(("bad.pdf", "text"u8.ToArray()));
+        await AssertInvalid(signature, "Missing %PDF- header: bad.pdf");
+        using var corrupt = Upload(("bad.pdf", "%PDF-invalid"u8.ToArray()));
+        await AssertInvalid(corrupt, "Cannot read PDF: bad.pdf");
+        using var mismatch = Upload(("notes.pdf", bytes));
+        mismatch.First().Headers.ContentDisposition!.FileNameStar = "other.pdf";
+        await AssertInvalid(mismatch, "Filename mismatch: expected 'notes.pdf', received 'other.pdf'.");
+        using var extra = Upload(("notes.pdf", bytes));
+        extra.Add(new ByteArrayContent(bytes), "files", "extra.pdf");
+        await AssertInvalid(extra, "File count mismatch: 2 files for 1 items.");
+        using var wrongType = new StringContent("{}");
+        await AssertInvalid(wrongType, "Invalid content type. Expected multipart/form-data.");
         Assert.Empty(root.GetFileSystemInfos());
     }
 

@@ -170,9 +170,15 @@ public sealed class LocalOrderServer : IAsyncDisposable
         if (verb == "POST")
         {
             try { upload = await StudentUpload.Read(request, token); }
-            catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or FormatException or ArgumentException)
+            catch (InvalidDataException ex) { return Error(400, "INVALID_ORDER", ex.Message); }
+            catch (JsonException ex)
             {
-                return Error(400, "INVALID_ORDER", "Send matching PDF files and one JSON order part.");
+                return Error(400, "INVALID_ORDER", $"Invalid order JSON at {ex.Path ?? "$"}.");
+            }
+            catch (Exception ex) when (ex is IOException or FormatException or ArgumentException)
+            {
+                System.Diagnostics.Trace.TraceWarning("Malformed multipart upload: {0}", ex.Message);
+                return Error(400, "INVALID_ORDER", "Malformed or incomplete multipart body.");
             }
         }
         string shop = upload == null ? Uri.UnescapeDataString(path[3]) : upload.Order.ShopId;
@@ -182,9 +188,11 @@ public sealed class LocalOrderServer : IAsyncDisposable
 
         Order order;
         try { order = upload.Prepare(pdf, catalog); }
+        catch (InvalidDataException ex) { return Error(400, "INVALID_ORDER", ex.Message); }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            return Error(400, "INVALID_ORDER", "Check PDF contents, pages, copies and available print options.");
+            System.Diagnostics.Trace.TraceWarning("Order preparation failed: {0}", ex.Message);
+            return Error(400, "INVALID_ORDER", "Check the page range and available print options.");
         }
         token.ThrowIfCancellationRequested();
         var saved = orders.Save(order);

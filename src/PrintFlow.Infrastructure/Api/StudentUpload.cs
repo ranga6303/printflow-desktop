@@ -10,23 +10,26 @@ internal sealed record UploadRequest(string ColorMode, string Sides, int Copies,
 {
     public StudentRequest ToDomain()
     {
-        if (Copies is < 1 or > 999 || PagesPerSheet is not (1 or 2 or 4) ||
-            PaperSize is not ("A4" or "IndianLegal" or "NorthAmericaLegal") ||
-            string.IsNullOrWhiteSpace(PageRange) || PageRange.Length > 4096)
-            throw new InvalidDataException();
+        if (Copies is < 1 or > 999) throw new InvalidDataException("Copies must be between 1 and 999.");
+        if (PagesPerSheet is not (1 or 2 or 4)) throw new InvalidDataException("PagesPerSheet must be 1, 2 or 4.");
+        if (PaperSize is not ("A4" or "IndianLegal" or "NorthAmericaLegal"))
+            throw new InvalidDataException($"Invalid PaperSize: {PaperSize}");
+        if (string.IsNullOrWhiteSpace(PageRange)) throw new InvalidDataException("Missing PageRange.");
+        if (PageRange.Length > 4096) throw new InvalidDataException("PageRange exceeds 4096 characters.");
         return new(ColorMode switch
         {
             "BW" => Domain.Enums.ColorMode.Bw, "COLOR" => Domain.Enums.ColorMode.Color,
-            _ => throw new InvalidDataException()
+            _ => throw new InvalidDataException($"Invalid ColorMode: {ColorMode}")
         }, Sides switch
         {
-            "SIMPLEX" => false, "DUPLEX" => true, _ => throw new InvalidDataException()
+            "SIMPLEX" => false, "DUPLEX" => true,
+            _ => throw new InvalidDataException($"Invalid Sides: {Sides}")
         }, Copies, PaperSize, PageRange, PagesPerSheet, Orientation switch
         {
             "AUTO" => Domain.Enums.Orientation.Auto,
             "PORTRAIT" => Domain.Enums.Orientation.Portrait,
             "LANDSCAPE" => Domain.Enums.Orientation.Landscape,
-            _ => throw new InvalidDataException()
+            _ => throw new InvalidDataException($"Invalid Orientation: {Orientation}")
         });
     }
 }
@@ -40,12 +43,13 @@ internal sealed record StudentUpload(UploadMetadata Order, List<(string Name, by
 
     public static async Task<StudentUpload> Read(HttpListenerRequest request, CancellationToken token)
     {
-        if (request.ContentLength64 > MaxBytes) throw new InvalidDataException();
+        if (request.ContentLength64 > MaxBytes) throw new InvalidDataException("Upload exceeds 64 MiB.");
         if (!MediaTypeHeaderValue.TryParse(request.ContentType, out var media) ||
             !string.Equals(media.MediaType.Value, "multipart/form-data", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException();
+            throw new InvalidDataException("Invalid content type. Expected multipart/form-data.");
         string? boundary = HeaderUtilities.RemoveQuotes(media.Boundary).Value;
-        if (string.IsNullOrWhiteSpace(boundary) || boundary.Length > 128) throw new InvalidDataException();
+        if (string.IsNullOrWhiteSpace(boundary)) throw new InvalidDataException("Missing multipart boundary.");
+        if (boundary.Length > 128) throw new InvalidDataException("Multipart boundary exceeds 128 characters.");
         var reader = new MultipartReader(boundary, request.InputStream);
         var files = new List<(string, byte[])>();
         UploadMetadata? metadata = null;
@@ -53,35 +57,53 @@ internal sealed record StudentUpload(UploadMetadata Order, List<(string Name, by
         while (await reader.ReadNextSectionAsync(token) is { } section)
         {
             if (!ContentDispositionHeaderValue.TryParse(section.ContentDisposition, out var header))
-                throw new InvalidDataException();
+                throw new InvalidDataException("Missing or invalid Content-Disposition header.");
             var field = HeaderUtilities.RemoveQuotes(header.Name).Value;
-            if (field is not ("order" or "files") || (field == "order" && metadata != null) ||
-                (field == "files" && files.Count >= 20)) throw new InvalidDataException();
+            if (field is not ("order" or "files")) throw new InvalidDataException($"Unexpected multipart field: {field}");
+            if (field == "order" && metadata != null) throw new InvalidDataException("Duplicate order part.");
+            if (field == "files" && files.Count >= 20) throw new InvalidDataException("More than 20 files.");
             using var data = new MemoryStream();
             var buffer = new byte[81920];
             int size;
             while ((size = await section.Body.ReadAsync(buffer, token)) > 0)
             {
                 remaining -= size;
-                if (remaining < 0 || (field == "order" && data.Length + size > 128 * 1024))
-                    throw new InvalidDataException();
+                if (remaining < 0) throw new InvalidDataException("Upload exceeds 64 MiB.");
+                if (field == "order" && data.Length + size > 128 * 1024)
+                    throw new InvalidDataException("Order JSON exceeds 128 KiB.");
                 data.Write(buffer, 0, size);
             }
             if (field == "order")
             {
                 // Browser FormData assigns the JSON Blob a filename of "blob".
-                metadata = JsonSerializer.Deserialize<UploadMetadata>(data.ToArray(), Json) ?? throw new InvalidDataException();
+                metadata = JsonSerializer.Deserialize<UploadMetadata>(data.ToArray(), Json)
+                    ?? throw new InvalidDataException("Order JSON cannot be null.");
                 continue;
             }
-            var name = HeaderUtilities.RemoveQuotes(header.FileNameStar.HasValue ? header.FileNameStar : header.FileName).Value;
-            if (string.IsNullOrWhiteSpace(name) || name != Path.GetFileName(name) || name.Length > 240 ||
-                !name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-                !data.GetBuffer().AsSpan(0, (int)data.Length).StartsWith("%PDF-"u8)) throw new InvalidDataException();
+            // FileNameStar already decodes RFC 5987 UTF-8. Decoding again would change literal % sequences.
+            var name = BaseName(header.FileNameStar.Value ?? header.FileName.Value);
+            if (!name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"Expected a .pdf extension: {name}");
+            if (!data.GetBuffer().AsSpan(0, (int)data.Length).StartsWith("%PDF-"u8))
+                throw new InvalidDataException($"Missing %PDF- header: {name}");
             files.Add((name, data.ToArray()));
         }
-        if (files.Count == 0 || metadata?.Items == null || metadata.Items.Length != files.Count)
-            throw new InvalidDataException();
+        if (files.Count == 0) throw new InvalidDataException("Missing files part.");
+        if (metadata == null) throw new InvalidDataException("Missing order part.");
+        if (metadata.Items == null) throw new InvalidDataException("Missing order items.");
+        if (metadata.Items.Length != files.Count)
+            throw new InvalidDataException($"File count mismatch: {files.Count} files for {metadata.Items.Length} items.");
         return new(metadata, files);
+    }
+
+    private static string BaseName(string? value)
+    {
+        var name = Path.GetFileName(value?.Trim('"'));
+        if (string.IsNullOrWhiteSpace(name)) throw new InvalidDataException("Missing filename.");
+        if (name.Length > 240) throw new InvalidDataException("Filename exceeds 240 characters.");
+        if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            throw new InvalidDataException("Invalid characters in filename.");
+        return name.Normalize();
     }
 
     public Order Prepare(IPdfProcessor pdf, StudentCatalog catalog)
@@ -92,9 +114,20 @@ internal sealed record StudentUpload(UploadMetadata Order, List<(string Name, by
         {
             var item = Order.Items[i];
             var (name, bytes) = Files[i];
-            if (item?.Request == null || item.FileName != name || string.IsNullOrWhiteSpace(item.FileKey)
-                || item.FileKey.Length > 128 || !keys.Add(item.FileKey)) throw new InvalidDataException();
-            var parsed = pdf.Load(name, ImmutableArray.CreateRange(bytes), item.Request.ToDomain());
+            if (item?.Request == null) throw new InvalidDataException($"Missing request for item {i + 1}.");
+            var expected = BaseName(item.FileName);
+            if (!string.Equals(expected, name, StringComparison.Ordinal))
+                throw new InvalidDataException($"Filename mismatch: expected '{expected}', received '{name}'.");
+            if (string.IsNullOrWhiteSpace(item.FileKey)) throw new InvalidDataException($"Missing fileKey for {name}.");
+            if (item.FileKey.Length > 128) throw new InvalidDataException($"fileKey exceeds 128 characters for {name}.");
+            if (!keys.Add(item.FileKey)) throw new InvalidDataException($"Duplicate fileKey for {name}.");
+            var request = item.Request.ToDomain();
+            OrderItem parsed;
+            try { parsed = pdf.Load(name, ImmutableArray.CreateRange(bytes), request); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                throw new InvalidDataException($"Cannot read PDF: {name}", ex);
+            }
             items.Add(catalog.Quote(parsed with { FileKey = item.FileKey }));
         }
         return new("ord_" + Guid.NewGuid().ToString("N"), "A-" + Guid.NewGuid().ToString("N")[..10].ToUpperInvariant(),
