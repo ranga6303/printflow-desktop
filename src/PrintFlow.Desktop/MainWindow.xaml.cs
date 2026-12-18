@@ -26,6 +26,14 @@ public partial class MainWindow : Window
         new JsonQueueProfileStore(), parser, pdf, api, () => new WindowInteropHelper(this).Handle,
         text => MessageBox.Show(this, text, "Confirm operation", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes);
         viewModel.Prompt = Prompt;
+        viewModel.SelectFormPdf = () =>
+        {
+            var picker = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Add a blank form", Filter = "PDF files (*.pdf)|*.pdf", CheckFileExists = true
+            };
+            return picker.ShowDialog(this) == true ? picker.FileName : null;
+        };
         viewModel.Unlock = Unlock;
         DataContext = viewModel;
         Closing += (_, e) =>

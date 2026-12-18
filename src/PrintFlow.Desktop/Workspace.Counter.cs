@@ -20,9 +20,9 @@ public record RecoveryCard(Order Order, OrderItem File, string Queue, string Rea
 
 public sealed partial class Workspace
 {
-    private readonly DailyTokens tokens = new(CounterStore.Root);
-    private readonly IncomingOrders incomingStore = new(Path.Combine(CounterStore.Root, "incoming"));
-    private readonly JsonImportantFormsStore forms = new();
+    private readonly DailyTokens tokens;
+    private readonly IncomingOrders incomingStore;
+    private readonly JsonImportantFormsStore forms;
     private readonly RecoveryJournal journal;
     private readonly QueueDispatch dispatch = new();
     private readonly HashSet<OrderItem> busy = [];
@@ -33,7 +33,8 @@ public sealed partial class Workspace
     private readonly LastGood<QueueSnapshot> statusCache = new(TimeSpan.FromSeconds(12));
     private bool staleDetails;
     private readonly DispatcherTimer cleanup = new() { Interval = TimeSpan.FromMinutes(10) };
-    private static string PrivacyPath => Path.Combine(CounterStore.Root, "expiry.json");
+    private readonly string PrivacyPath;
+    public Func<string?>? SelectFormPdf { get; set; }
     public Func<LockedPdf, byte[]?>? Unlock { get; set; }
     public Func<string, string, string?>? Prompt { get; set; }
     public bool IsDispatching => busy.Count != 0;

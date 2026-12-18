@@ -215,6 +215,11 @@
                 <TextBlock DockPanel.Dock="Right" Text="&#xE72E;" FontFamily="Segoe MDL2 Assets" Margin="6,4" Visibility="{Binding Locked, Converter={StaticResource Visible}}"/>
                 <TextBlock Text="{Binding Order.Label}" FontSize="17" TextTrimming="CharacterEllipsis"/>
                </DockPanel>
+               <Border Background="#D7F3EB" CornerRadius="6" Padding="8,4" Margin="0,5,0,2" HorizontalAlignment="Left"
+                Visibility="{Binding Order.IsForm,Converter={StaticResource Visible}}">
+                <TextBlock Text="{Binding Order.FormBadge}" ToolTip="{Binding Order.FormBadge}" TextTrimming="CharacterEllipsis"
+                 Foreground="#005846" FontSize="13" FontWeight="SemiBold"/>
+               </Border>
                <StackPanel Orientation="Horizontal" Margin="0,3,0,6">
                 <TextBlock Text="{Binding CountLabel}" Foreground="#53696E" FontSize="13"/>
                 <TextBlock Margin="6,0,0,0" Text="{Binding State}" FontSize="13"/>
@@ -233,7 +238,7 @@
           </ItemsControl>
          </ScrollViewer>
          <DockPanel Grid.Row="1" Margin="0,12,0,8">
-          <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Click="Pin" Content="Save to Forms" IsEnabled="{Binding HasFile}"/>
+          <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Click="Pin" Content="Save to Forms" Visibility="{Binding CanPin,Converter={StaticResource Visible}}"/>
           <TextBlock FontWeight="SemiBold" FontSize="16" Text="{Binding Order.Label, TargetNullValue=Files, FallbackValue=Files}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
          </DockPanel>
          <ListBox Grid.Row="2" ItemsSource="{Binding Order.Items}" SelectedItem="{Binding Item}" BorderThickness="0"
@@ -281,7 +286,7 @@
         <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,10,0,0">
          <StackPanel>
           <Border Background="#F4F7F8" Padding="12,9" CornerRadius="8" Margin="0,0,4,8">
-           <StackPanel><TextBlock Text="Student request" FontWeight="SemiBold" FontSize="13"/>
+           <StackPanel><TextBlock Text="{Binding RequestHeading}" FontWeight="SemiBold" FontSize="13"/>
             <TextBlock Text="{Binding Item.RequestSummary, FallbackValue=Select a file to review its print request.}" Style="{StaticResource Hint}"/>
            </StackPanel>
           </Border>
@@ -375,12 +380,15 @@
     <Border Style="{StaticResource Card}" Margin="6,14,6,0">
      <DockPanel>
       <StackPanel DockPanel.Dock="Top">
-       <TextBlock Text="Important forms" Style="{StaticResource Heading}"/>
+       <DockPanel Margin="0,0,0,12">
+        <Button Content="+ Add Form" DockPanel.Dock="Right" Style="{StaticResource Primary}" Command="{Binding AddFormCommand}"/>
+        <TextBlock Text="Important forms" Style="{StaticResource Heading}" Margin="0" VerticalAlignment="Center"/>
+       </DockPanel>
        <TextBlock Text="Search saved forms" Style="{StaticResource Hint}"/>
        <TextBox Text="{Binding FormSearch,UpdateSourceTrigger=PropertyChanged}" Width="400" HorizontalAlignment="Left" Margin="0,0,0,14"/>
       </StackPanel>
       <Grid>
-       <TextBlock Style="{StaticResource Empty}" Text="No matching forms. Use Save to Forms on the counter to keep a blank copy." Visibility="{Binding SavedForms.Length,Converter={StaticResource IsEmpty}}"/>
+       <TextBlock Style="{StaticResource Empty}" Text="No matching forms. Use + Add Form to import a blank PDF or save one from the counter." Visibility="{Binding SavedForms.Length,Converter={StaticResource IsEmpty}}"/>
        <ScrollViewer VerticalScrollBarVisibility="Auto">
         <ItemsControl ItemsSource="{Binding SavedForms}">
          <ItemsControl.ItemTemplate><DataTemplate>

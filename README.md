@@ -71,7 +71,9 @@ Original PDFs and order records persist under
 check **Advanced → Storage & Privacy** before the first launch with real
 orders. Cleanup runs at startup and every ten minutes. Completed and
 skipped incoming orders expire after 24 hours by default. **Delete** asks
-for confirmation and removes the incoming folder and status lookup. Wiping
+for confirmation and removes the incoming folder and status lookup. When
+an order has unresolved Recovery items, confirming also clears its saved
+recovery attempts. Wait for active printing to stop before deleting. Wiping
 does not remove saved forms or files opened from the operator's own disk.
 Deletion is ordinary filesystem deletion. Windows print spool files,
 backups and printer storage have independent retention policies.
@@ -85,9 +87,11 @@ backups and printer storage have independent retention policies.
 - **Recovery** keeps sent and interrupted jobs available until verified.
   A sent job can still be waiting for paper. Inspect physical output before
   marking it done or creating a replacement draft. No job reprints on launch.
-- **Forms** stores independent copies under `%LocalAppData%\PrintFlow\forms`.
-  Save only blank documents. Printing creates a fresh draft. Locked files
-  cannot be pinned. Remove saved masters explicitly when no longer needed.
+- **Forms → + Add Form** imports a blank PDF. Review the suggested title
+  and choose **Save**. The library keeps an independent master under
+  `%LocalAppData%\PrintFlow\forms`. **Print** opens a **Form · title** draft
+  on the counter. Editing or deleting the draft leaves the master intact.
+  Locked files cannot be pinned. Use **Remove** to delete a saved master.
 - **Advanced** supports queue-specific stock filtering, an explicit 100%
   scaling request and automatic duplex edge inversion. An explicit binding
   overrides automatic edge selection. Confirm calibration on each device.

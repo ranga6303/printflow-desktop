@@ -69,12 +69,26 @@ public sealed class BoundaryTests(ITestOutputHelper log)
         Assert.Equal("Ravi · #104", vm.Cards.Single().Order.Label);
         if (Environment.GetEnvironmentVariable("PRINTFLOW_RENDER") is { } render)
         {
-            var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(1340, 790, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
-            bitmap.Render(panel);
-            var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
-            png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
-            using var output = File.Create(render);
-            png.Save(output);
+            void Capture(string path)
+            {
+                panel.UpdateLayout();
+                var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(1340, 790, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                bitmap.Render(panel);
+                var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+                using var output = File.Create(path);
+                png.Save(output);
+            }
+            Capture(render);
+            vm.SavedForms = [new(Guid.NewGuid(), "School admission", 4, DateTimeOffset.Now, "Admission form.pdf")];
+            vm.Tab = 1;
+            Capture(Path.ChangeExtension(render, "forms.png"));
+            vm.Tab = 0;
+            vm.Order = new("form", "#105", [vm.Orders.Single().Items.Single() with
+                { Source = "FORM", FormTitle = "School admission" }]);
+            vm.Orders.Insert(0, vm.Order);
+            vm.Search = "#105";
+            Capture(Path.ChangeExtension(render, "draft.png"));
         }
         window.Close();
     });

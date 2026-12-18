@@ -92,7 +92,10 @@ Before calling Windows, the recovery journal records the frozen decision
 and source under a generated attempt ID. Locked sources contain only the
 encrypted envelope. Imposed pages are omitted. Restoring a journal entry
 cannot dispatch it. New recovery attempts require confirmation and replace
-the previous record. The journal is removed on verified completion.
+the previous record. Recovery entries are removed on verified completion
+or explicit confirmation of order deletion. Form drafts retain their
+source and title in the journal. Saved form masters live outside both
+incoming orders and the journal.
 
 Mark Done is an operator decision. Reprint Full, Reprint from Page and Move
 to Printer create new drafts. Page X refers to an original page in the

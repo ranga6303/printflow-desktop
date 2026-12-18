@@ -113,6 +113,21 @@ public sealed class RecoveryJournal(string? directory = null)
         if (Directory.Exists(Folder(id))) Directory.Delete(Folder(id), true);
     }
 
+    public void RemoveOrder(string orderId)
+    {
+        if (!Directory.Exists(root)) return;
+        // A crash during a replacement can leave multiple attempts for the same file.
+        foreach (var folder in Directory.GetDirectories(root))
+        {
+            if (!Guid.TryParseExact(Path.GetFileName(folder), "N", out var id)) continue;
+            var path = Path.Combine(folder, "job.json");
+            if (!File.Exists(path)) continue;
+            using var metadata = JsonDocument.Parse(File.ReadAllBytes(path));
+            if (metadata.RootElement.GetProperty(nameof(PendingPrint.OrderId)).GetString() == orderId)
+                Remove(id);
+        }
+    }
+
     public IEnumerable<PendingPrint> Read()
     {
         if (!Directory.Exists(root)) yield break;

@@ -22,6 +22,131 @@ public class CounterTests : IDisposable
         [new("item", "form.pdf", new(ColorMode.Bw, true, 1, "A4", "ALL", 1, Orientation.Auto),
             [.. "%PDF-sample"u8], 2, Orientation.Portrait, 2)], "Ravi");
 
+    private Desktop.Workspace Counter(Func<string, bool> confirm)
+    {
+        var parser = new PrintCapabilitiesXmlParser();
+        return new(new WindowsPrinter(parser), new NativeDevModeService(), new Win32SpoolerMonitor(),
+            new JsonQueueProfileStore(Path.Combine(root, "profiles")), parser, new PdfProcessor(), null,
+            () => 0, confirm, storageRoot: root) { Sound = false };
+    }
+
+    [Fact]
+    public async Task ImportCreatesIndependentLabeledDraftWithoutRepinningOrChangingMaster()
+    {
+        var path = Path.Combine(root, "Application.PDF");
+        using (var doc = new PdfSharp.Pdf.PdfDocument())
+        {
+            doc.AddPage();
+            doc.AddPage();
+            doc.Save(path);
+        }
+        var bytes = File.ReadAllBytes(path);
+        using var vm = Counter(_ => true);
+        vm.FormSearch = "hidden by this filter";
+        vm.SelectFormPdf = () => path;
+        string? suggested = null;
+        vm.Prompt = (_, initial) => { suggested = initial; return "Admission"; };
+        await vm.AddFormCommand.ExecuteAsync(null);
+        Assert.Equal("Application", suggested);
+        var form = Assert.Single(vm.SavedForms);
+        Assert.Equal("Admission", form.Title);
+        Assert.Equal("Application.PDF", form.SourceFileName);
+        Assert.Equal(2, form.PageCount);
+        Assert.Empty(vm.Orders);
+
+        vm.FormAction(form, "Print");
+        var order = Assert.Single(vm.Cards).Order;
+        var file = Assert.Single(order.Items);
+        Assert.Equal("FORM", file.Source);
+        Assert.Equal("Admission", file.FormTitle);
+        Assert.Equal("Form · Admission", order.FormBadge);
+        Assert.Equal("Form defaults", vm.RequestHeading);
+        Assert.False(vm.CanPin);
+        vm.Pin(file);
+        Assert.Single(vm.SavedForms);
+        vm.Copies = "3";
+        vm.PickupAction(order, "Delete");
+        Assert.Empty(vm.Cards);
+        var forms = new JsonImportantFormsStore(Path.Combine(root, "forms"));
+        Assert.Equal(form, Assert.Single(forms.List()));
+        Assert.Equal(bytes, forms.Read(form.Id).ToArray());
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+        vm.Receive(Draft());
+        Assert.Equal("Student request", vm.RequestHeading);
+        Assert.True(vm.CanPin);
+    }
+
+    [Theory]
+    [InlineData("wrong.txt", "%PDF-sample", ".pdf extension")]
+    [InlineData("bad.pdf", "not a pdf", "%PDF- header")]
+    public async Task InvalidFormIsRejectedBeforeTitlePrompt(string name, string content, string expected)
+    {
+        using var vm = Counter(_ => false);
+        var path = Path.Combine(root, name);
+        File.WriteAllText(path, content);
+        vm.SelectFormPdf = () => path;
+        vm.Prompt = (_, _) => "Unexpected";
+        await vm.AddFormCommand.ExecuteAsync(null);
+        Assert.Contains(expected, vm.Status);
+        Assert.Empty(vm.SavedForms);
+        Assert.False(Directory.Exists(Path.Combine(root, "forms")));
+    }
+
+    [Fact]
+    public void RecoveryDeleteRequiresConsentAndOnlyClearsTheChosenOrder()
+    {
+        var incoming = new IncomingOrders(Path.Combine(root, "incoming"));
+        var forms = new JsonImportantFormsStore(Path.Combine(root, "forms"));
+        var journal = new RecoveryJournal(Path.Combine(root, "recovery"));
+        var draft = Draft();
+        var file = draft.Items.Single();
+        draft = draft with { Items = [file, file with { FileKey = "second" }] };
+        var saved = forms.Save(file, "Blank");
+        incoming.Save(draft);
+        var config = ConfigPrecedenceResolver.Resolve(Queue(), new("q", new()), file, new());
+        void SaveAttempt(Order order, OrderItem source, string? studentKey)
+        {
+            var job = new PrintJobRecord(Guid.NewGuid(), source.FileKey, source.Request, new(), config,
+                new(2, 1, 1, 2, 2, 2), "q", new([], 2, new(Orientation.Portrait)), DateTimeOffset.UtcNow);
+            journal.Save(new(order.OrderId, order.TokenId, null, studentKey, source, job));
+        }
+        foreach (var item in draft.Items)
+        {
+            incoming.Update(draft.OrderId, item.FileKey, "FAILED", null);
+            SaveAttempt(draft, item, item.FileKey);
+        }
+        var other = Draft() with { TokenId = "#105" };
+        SaveAttempt(other, file with { Source = "FORM", FormTitle = "Blank" }, null);
+        var allow = false;
+        var messages = new List<string>();
+        using var vm = Counter(message => { messages.Add(message); return allow; });
+        vm.StartCounter();
+        var target = vm.Orders.Single(o => o.OrderId == draft.OrderId);
+        var selected = vm.Orders.Single(o => o.OrderId == other.OrderId);
+        vm.Order = selected;
+        Assert.Equal("Form · Blank", selected.FormBadge);
+        Assert.Equal("Form defaults", vm.RequestHeading);
+        vm.PickupAction(target, "Delete");
+        Assert.Equal("This order still has active items in Recovery. Clear them from Recovery and permanently delete this order's PDFs?",
+            Assert.Single(messages));
+        Assert.Same(selected, vm.Order);
+        Assert.Equal(2, vm.Cards.Length);
+        Assert.Equal(3, vm.Recovery.Length);
+        Assert.Equal(3, journal.Read().Count());
+        var folder = Path.Combine(root, "incoming", draft.OrderId);
+        Assert.Equal(2, Directory.GetFiles(folder, "*.pdf").Length);
+
+        allow = true;
+        vm.PickupAction(target, "Delete");
+        Assert.Equal(2, messages.Count);
+        Assert.False(Directory.Exists(folder));
+        Assert.Equal(other.OrderId, Assert.Single(journal.Read()).OrderId);
+        Assert.Same(selected, Assert.Single(vm.Cards).Order);
+        Assert.Same(selected, Assert.Single(vm.Recovery).Order);
+        Assert.Equal(saved, Assert.Single(forms.List()));
+        Assert.Equal(file.OriginalPdf.ToArray(), forms.Read(saved.Id).ToArray());
+    }
+
     [Fact]
     public void TokenPersistsAndResetsAtMidnight()
     {

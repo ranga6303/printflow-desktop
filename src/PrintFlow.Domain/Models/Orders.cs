@@ -2,11 +2,16 @@ namespace PrintFlow.Domain.Models;
 
 public sealed record Order(string OrderId, string TokenId, ImmutableArray<OrderItem> Items, string? CustomerName = null)
 {
+    public bool IsForm => Items.Length == 1 && Items[0].IsForm;
+    public string? FormBadge => IsForm ? $"Form · {Items[0].FormTitle}" : null;
     public string Label => string.IsNullOrWhiteSpace(CustomerName) ? TokenId : $"{CustomerName.Trim()} · {TokenId}";
 }
 public sealed record OrderItem(string FileKey, string FileName, StudentRequest Request, ImmutableArray<byte> OriginalPdf,
  int PageCount, Orientation SourceOrientation, decimal? QuotedPrice = null, bool Locked = false)
 {
+    public string? Source { get; init; }
+    public string? FormTitle { get; init; }
+    public bool IsForm => Source == "FORM";
     public string Description => $"{(Locked ? "Locked" : $"{PageCount} pages")} · {Request.PaperSize} · " +
         $"{(Request.ColorMode == ColorMode.Bw ? "B&W" : "Color")} · {(Request.Duplex == true ? "Duplex" : "Simplex")} · {Request.Copies} copies";
     public string RequestSummary => $"{Description} · {Request.PageRange} · {Request.PagesPerSheet}-up · {Request.Orientation}";

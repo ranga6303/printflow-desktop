@@ -110,9 +110,14 @@ public sealed partial class Workspace : ObservableObject, IDisposable
 
     public Workspace(IPrinter printers, IDevModeService preferences, ISpoolerMonitor monitor, IQueueProfileStore profiles,
     ICapabilityParser parser, IPdfProcessor pdf, IOrderApiClient? api, Func<nint> owner, Func<string, bool> confirm,
-    Infrastructure.Storage.RecoveryJournal? recoveryJournal = null)
+    Infrastructure.Storage.RecoveryJournal? recoveryJournal = null, string? storageRoot = null)
     {
-        journal = recoveryJournal ?? new();
+        var root = storageRoot ?? Infrastructure.Storage.CounterStore.Root;
+        tokens = new(root);
+        forms = new(Path.Combine(root, "forms"));
+        incomingStore = new(Path.Combine(root, "incoming"));
+        PrivacyPath = Path.Combine(root, "expiry.json");
+        journal = recoveryJournal ?? new(Path.Combine(root, "recovery"));
         drivers = new(printers, profiles);
         this.preferences = preferences;
         this.monitor = monitor;
@@ -205,10 +210,12 @@ public sealed partial class Workspace : ObservableObject, IDisposable
         Item = value?.Items.FirstOrDefault();
         UpdateCards();
     }
-    public bool HasFile => Item != null;
+    public bool CanPin => Item is { IsForm: false, Locked: false };
+    public string RequestHeading => Item?.IsForm == true ? "Form defaults" : "Student request";
     partial void OnItemChanged(OrderItem? value)
     {
-        OnPropertyChanged(nameof(HasFile));
+        OnPropertyChanged(nameof(CanPin));
+        OnPropertyChanged(nameof(RequestHeading));
         OnPropertyChanged(nameof(PrintLabel));
         RefreshRateSource();
         changes = value == null ? new() : edits.GetValueOrDefault(value) ?? new();
