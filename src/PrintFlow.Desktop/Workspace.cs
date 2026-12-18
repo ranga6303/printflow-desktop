@@ -110,8 +110,10 @@ public sealed partial class Workspace : ObservableObject, IDisposable
 
     public Workspace(IPrinter printers, IDevModeService preferences, ISpoolerMonitor monitor, IQueueProfileStore profiles,
     ICapabilityParser parser, IPdfProcessor pdf, IOrderApiClient? api, Func<nint> owner, Func<string, bool> confirm,
-    Infrastructure.Storage.RecoveryJournal? recoveryJournal = null, string? storageRoot = null)
+    Infrastructure.Storage.RecoveryJournal? recoveryJournal = null, string? storageRoot = null,
+    ILivePrinterStatusProvider? liveProvider = null)
     {
+        live = liveProvider;
         var root = storageRoot ?? Infrastructure.Storage.CounterStore.Root;
         tokens = new(root);
         forms = new(Path.Combine(root, "forms"));
@@ -146,6 +148,7 @@ public sealed partial class Workspace : ObservableObject, IDisposable
         if (Item != null && recoverySources.TryGetValue(Item, out var prior) && prior.Printer == snapshot.Queue)
             Estimate();
         UpdateActivity();
+        if (live != null && !lifetime.IsCancellationRequested) _ = RefreshLiveStatusAsync(snapshot.Queue);
     }
     private void ShowProgress() => UpdateActivity();
     private void Watch()
@@ -205,15 +208,24 @@ public sealed partial class Workspace : ObservableObject, IDisposable
         BuildFields();
     }
 
+    public FileRow? SelectedFile
+    {
+        get => Files.FirstOrDefault(row => row.File == Item);
+        set { if (value != null) Item = value.File; }
+    }
+
     partial void OnOrderChanged(Order? value)
     {
+        Files = value?.Items.Select(f => new FileRow(f)).ToArray() ?? [];
         Item = value?.Items.FirstOrDefault();
+        OnPropertyChanged(nameof(SelectedFile));
         UpdateCards();
     }
     public bool CanPin => Item is { IsForm: false, Locked: false };
     public string RequestHeading => Item?.IsForm == true ? "Form defaults" : "Student request";
     partial void OnItemChanged(OrderItem? value)
     {
+        OnPropertyChanged(nameof(SelectedFile));
         OnPropertyChanged(nameof(CanPin));
         OnPropertyChanged(nameof(RequestHeading));
         OnPropertyChanged(nameof(PrintLabel));

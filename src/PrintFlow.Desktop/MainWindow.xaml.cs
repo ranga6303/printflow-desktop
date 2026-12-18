@@ -7,6 +7,10 @@ namespace PrintFlow.Desktop;
 public partial class MainWindow : Window
 {
     private readonly Workspace viewModel;
+    private readonly System.Net.Http.HttpClient ipp = new(new System.Net.Http.HttpClientHandler
+    {
+        AllowAutoRedirect = false, UseCookies = false, UseProxy = false
+    }) { Timeout = TimeSpan.FromSeconds(3), MaxResponseContentBufferSize = 1024 * 1024 };
     private readonly System.Net.Http.HttpClient http = new();
     private LocalOrderServer? server;
 
@@ -24,7 +28,8 @@ public partial class MainWindow : Window
         var printer = new WindowsPrinter(parser);
         viewModel = new(printer, new NativeDevModeService(), new Win32SpoolerMonitor(),
         new JsonQueueProfileStore(), parser, pdf, api, () => new WindowInteropHelper(this).Handle,
-        text => MessageBox.Show(this, text, "Confirm operation", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes);
+        text => MessageBox.Show(this, text, "Confirm operation", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes,
+        liveProvider: IppStatusProvider.Load(ipp));
         viewModel.Prompt = Prompt;
         viewModel.SelectFormPdf = () =>
         {
@@ -72,6 +77,7 @@ public partial class MainWindow : Window
         {
             if (server != null) server.DisposeAsync().AsTask().GetAwaiter().GetResult();
             viewModel.Dispose();
+            ipp.Dispose();
             http.Dispose();
         };
     }

@@ -106,6 +106,86 @@ public sealed class PrinterSwitchTests
         }
     }
 
+    private sealed class LiveStub : ILivePrinterStatusProvider
+    {
+        public string Label => "Live IPP";
+        public LiveJobState? State { get; set; }
+        public bool Offline { get; set; }
+        public Task<IReadOnlyList<LivePrinterStatus>> QueryAsync(QueueDetails printer,
+            IReadOnlyCollection<Guid> attempts, CancellationToken cancellation) =>
+            Offline ? throw new TimeoutException() :
+            Task.FromResult<IReadOnlyList<LivePrinterStatus>>(State is { } state
+                ? [new(Assert.Single(attempts), state)] : []);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PickupRequiresEveryFileToBeVerified(bool automatic)
+    {
+        var root = Directory.CreateTempSubdirectory("Pickup-");
+        var device = new Device();
+        using var gate = device.Release;
+        try
+        {
+            var live = new LiveStub();
+            using var vm = new Workspace(device, new NativeDevModeService(), new Win32SpoolerMonitor(),
+                new JsonQueueProfileStore(root.FullName), new PrintCapabilitiesXmlParser(), new Processor(),
+                null, () => 0, _ => true, storageRoot: root.FullName, liveProvider: live);
+            vm.StudentStatusChanged += (_, _, _, _) => { };
+            vm.Sound = false;
+            await vm.LoadDriversCommand.ExecuteAsync(null);
+            vm.Printer = "B";
+            var first = FileItem with { Request = FileItem.Request with { PaperSize = "A4" } };
+            var second = first with { FileKey = "other", FileName = "second.pdf" };
+            vm.Receive(new("id", "#001", [first, second]));
+            string State() => Assert.Single(vm.Cards).State;
+            Assert.Equal("New", State());
+            Assert.True(vm.CanPrint, vm.Summary);
+            await vm.PrintCommand.ExecuteAsync(null);
+            await vm.RefreshLiveStatusAsync("B");
+            Assert.Equal("Sent", vm.Files[0].State);
+            Assert.Contains("verify the output", Assert.Single(vm.Recovery).Reason);
+            Assert.Equal("Printing", State());
+            vm.Recover(Assert.Single(vm.Recovery), "MarkDone", "", null);
+            Assert.Equal("Done", vm.Files[0].State);
+            Assert.Equal("Printing", State());
+            vm.Item = second;
+            vm.Printer = "A";
+            gate.Set();
+            await vm.PrintCommand.ExecuteAsync(null);
+            Assert.Equal("Needs attention", State());
+            Assert.Equal("Needs attention", vm.Files[1].State);
+            vm.Printer = "B";
+            await vm.PrintCommand.ExecuteAsync(null);
+            Assert.Equal("Printing", State());
+            vm.PickupAction(vm.Order!, "Received");
+            Assert.Equal("Printing", State());
+            if (automatic)
+            {
+                live.State = LiveJobState.Processing;
+                await vm.RefreshLiveStatusAsync("B");
+                Assert.Contains(vm.Indicators, i => i.Monitor == "Live IPP");
+                Assert.Empty(vm.Recovery);
+                live.Offline = true;
+                await vm.RefreshLiveStatusAsync("B");
+                Assert.Equal("Sent", vm.Files[1].State);
+                Assert.Single(vm.Recovery);
+                Assert.All(vm.Indicators, i => Assert.Equal("Spooler", i.Monitor));
+                live.Offline = false;
+                live.State = LiveJobState.Completed;
+                await vm.RefreshLiveStatusAsync("B");
+            }
+            else vm.Recover(Assert.Single(vm.Recovery), "MarkDone", "", null);
+            Assert.All(vm.Files, f => Assert.Equal("Done", f.State));
+            Assert.Empty(vm.Recovery);
+            Assert.Equal("Ready", State());
+            vm.PickupAction(vm.Order!, "Received");
+            Assert.Equal("Done", State());
+        }
+        finally { root.Delete(true); }
+    }
+
     private sealed class Processor : IPdfProcessor
     {
         public OrderItem Load(string name, ImmutableArray<byte> original, StudentRequest request) => throw new NotSupportedException();

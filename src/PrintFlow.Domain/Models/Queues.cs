@@ -45,7 +45,7 @@ public sealed record PrinterCapabilities(ImmutableArray<NativeOption> Options, I
     public NativeOption? Find(string? value, params string[] features) => For(features).FirstOrDefault(o => o.Token == value);
 }
 public sealed record QueueDetails(string Name, PrinterCapabilities Capabilities, OperatorOverrides Defaults,
-    bool Available = true, string? DriverName = null);
+    bool Available = true, string? DriverName = null, string? PortName = null);
 public sealed record JobProgress(uint Id, string Document, uint Status, uint PagesPrinted, bool Stuck);
 public sealed record QueueSnapshot(string Queue, PrinterState State, ImmutableArray<JobProgress> Jobs, string? Error = null);
 public sealed record PreferenceResult(bool Saved, string Message, OperatorOverrides? ReadBack);

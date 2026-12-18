@@ -14,7 +14,12 @@ public record Pickup(Order Order, string State, string Total, bool Selected, boo
 {
     public string CountLabel => Order.Items.Length == 1 ? "1 file  ·" : $"{Order.Items.Length} files  ·";
 }
-public record Indicator(string Label, string Color);
+public record Indicator(string Label, string Color, string Monitor = "Spooler");
+public sealed partial class FileRow(OrderItem file) : ObservableObject
+{
+    public OrderItem File { get; } = file;
+    [ObservableProperty] private string state = "New";
+}
 public record ActivityRow(string Name, string Reason, string Detail, bool Urgent);
 public record RecoveryCard(Order Order, OrderItem File, string Queue, string Reason, bool Urgent);
 
@@ -26,6 +31,7 @@ public sealed partial class Workspace
     private readonly RecoveryJournal journal;
     private readonly QueueDispatch dispatch = new();
     private readonly HashSet<OrderItem> busy = [];
+    private readonly HashSet<OrderItem> dispatchErrors = [];
     private readonly HashSet<OrderItem> verified = [];
     private readonly HashSet<string> collected = [];
     private readonly HashSet<string> staleQueues = [];
@@ -105,18 +111,34 @@ public sealed partial class Workspace
         Tab = 0;
     }
 
+    [ObservableProperty] private FileRow[] files = [];
+
+    private string FileState(OrderItem file)
+    {
+        if (verified.Contains(file)) return "Done";
+        if (busy.Contains(file))
+            return frozen.TryGetValue(file, out var sending) && Problem(sending) != null
+                ? "Needs attention" : "Printing";
+        if (dispatchErrors.Contains(file)) return "Needs attention";
+        if (recoverySources.ContainsKey(file) || deliveries.GetValueOrDefault(file) == Delivery.NeedsAttention)
+            return "Needs attention";
+        if (!frozen.TryGetValue(file, out var job)) return "New";
+        if (Problem(job) != null || Live(job)?.State == LiveJobState.Stopped) return "Needs attention";
+        return StillPrinting(job) ? "Printing" : "Sent";
+    }
+
     private string State(Order o)
     {
         if (collected.Contains(o.OrderId)) return "Done";
-        if (o.Items.All(verified.Contains)) return "Ready";
-        if (o.Items.Any(recoverySources.ContainsKey)) return "Needs attention";
-        if (o.Items.Any(x => deliveries.GetValueOrDefault(x) == Delivery.NeedsAttention ||
-            frozen.TryGetValue(x, out var job) && !verified.Contains(x) && Problem(job) != null)) return "Needs attention";
-        return o.Items.Any(x => busy.Contains(x) || frozen.ContainsKey(x) && !verified.Contains(x)) ? "Printing" : "New";
+        var statuses = o.Items.Select(FileState).ToArray();
+        if (statuses.Contains("Needs attention")) return "Needs attention";
+        if (statuses.All(s => s == "New")) return "New";
+        return statuses.All(s => s == "Done") ? "Ready" : "Printing";
     }
 
     private void UpdateCards()
     {
+        foreach (var row in Files) row.State = FileState(row.File);
         var next = Orders.Where(o => (Filter == "All" || Filter == State(o)) &&
             (o.Label.Contains(Search, StringComparison.OrdinalIgnoreCase) ||
              o.Items.Any(f => f.FileName.Contains(Search, StringComparison.OrdinalIgnoreCase))))
@@ -138,6 +160,7 @@ public sealed partial class Workspace
     }
 
     private bool StillPrinting(PrintJobRecord job) =>
+        Live(job)?.State is LiveJobState.Processing or LiveJobState.Pending ||
         snapshots.TryGetValue(job.Printer, out var snapshot) && snapshot.Jobs.Any(row =>
             row.Document.Contains(job.Id.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
             JobHealth.Badge(row) is "Printing" or "Spooling");
@@ -165,11 +188,15 @@ public sealed partial class Workspace
                 PrinterState.Running => "Printing", PrinterState.NeedsAttention => "Needs attention", _ => s.State.ToString()
             } : "Checking";
             var color = label switch { "Idle" => "#058467", "Printing" => "#2869C2", "Checking" => "#697D83", _ => "#B64D21" };
-            return new Indicator($"{q}  ·  {label}" + (staleQueues.Contains(q) ? " · stale" : ""), color);
+            return new Indicator($"{q}  ·  {label}" + (staleQueues.Contains(q) ? " · stale" : ""), color, MonitorLabel(q));
         }).ToArray();
         var rows = new List<ActivityRow>();
         foreach (var s in snapshots.Values.Where(x => Queues.Contains(x.Queue)))
         {
+            foreach (var sample in Recent(s.Queue))
+                rows.Add(new($"{s.Queue} · {MonitorLabel(s.Queue)}", sample.State.ToString(),
+                    sample.ImpressionsCompleted is int count ? $"{count} impressions" : "",
+                    sample.State == LiveJobState.Stopped));
             foreach (var j in s.Jobs)
             {
                 var badge = JobHealth.Badge(j);
@@ -184,7 +211,7 @@ public sealed partial class Workspace
             .Select(f =>
             {
                 var job = frozen.GetValueOrDefault(f) ?? recoverySources[f];
-                var issue = Problem(job);
+                var issue = Problem(job) ?? (Live(job)?.State == LiveJobState.Stopped ? "Printer reported a stopped job" : null);
                 return new RecoveryCard(o, f, job.Printer, issue ?? states[f], issue != null || deliveries[f] == Delivery.NeedsAttention);
             })).OrderByDescending(x => x.Urgent).ToArray();
         if (!Recovery.SequenceEqual(latest)) Recovery = latest;

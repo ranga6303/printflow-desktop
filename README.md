@@ -26,7 +26,7 @@ pipeline uses PDFsharp and PDFium. No vendor drivers are included.
 
 The counter opens first. **Load drivers** shows progress as it reads printer
 capabilities and per-user defaults in the background. You can use a queue
-as soon as its settings load. Only spooler activity is continuously polled.
+as soon as its settings load. Spooler monitoring runs continuously. Optional IPP queries run only for sent jobs.
 Use **Load drivers** again after installing printers or changing settings
 outside the application. Saving the native **Settings** dialog refreshes
 that printer automatically. Check **Advanced** for load failures.
@@ -78,11 +78,32 @@ does not remove saved forms or files opened from the operator's own disk.
 Deletion is ordinary filesystem deletion. Windows print spool files,
 backups and printer storage have independent retention policies.
 
+## Optional live IPP monitoring
+
+The default `"LivePrinters": {}` in appsettings.json uses only the Windows
+spooler. To opt in, map an installed queue name to a trusted physical
+printer endpoint and restart the app. For example, replace the empty object
+with `"LivePrinters": { "Copy room": "ipps://192.0.2.9/ipp/print" }`.
+Prefer IPPS with a trusted certificate. Plain IPP uses unencrypted HTTP.
+Use a direct device, never an intermediary print server.
+
+The Windows port must match the IPP URI, its numeric IP address, or
+`IP_` followed by that address. **Live IPP** appears only after a matching
+device response. Activity shows reported impressions, which can differ
+from PDF pages. Automatic completion requires a unique job name matching
+the frozen attempt ID, completed state, only the successful completion
+reason and a positive impression count. Printers that rewrite job names,
+omit history or fail to respond stay on manual verification. For these
+and USB queues, check the output and use **Mark Done** in Recovery.
+Validate this behavior on each device before relying on it.
+
 ## Working at the counter
 
 - **Counter** shows the daily token and optional customer name. Select the
   name to open the order. Print one file at a time, with explicit approval.
-  **Ready** verifies all submitted files together. **Received** records
+  Use **Confirm and print** in the middle panel. Each verified file gets a ✓.
+  A partial order stays **Printing** unless a file **Needs attention**.
+  The last ✓ makes the order **Ready** automatically. **Received** records
   pickup for this session. **Skip** sets aside an unprinted order for expiry.
 - **Recovery** keeps sent and interrupted jobs available until verified.
   A sent job can still be waiting for paper. Inspect physical output before

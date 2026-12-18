@@ -71,6 +71,7 @@ public sealed partial class Workspace
             editOrigins.Remove(f);
             initial.Remove(f);
             verified.Remove(f);
+            dispatchErrors.Remove(f);
             deliveries.Remove(f);
             recoverySources.Remove(f);
             frozen.Remove(f);
@@ -87,8 +88,10 @@ public sealed partial class Workspace
         if (recoverySources.Remove(file, out var previous)) frozen[file] = previous;
         if (frozen.TryGetValue(file, out var job)) journal.Remove(job.Id);
         verified.Add(file);
+        dispatchErrors.Remove(file);
         deliveries[file] = Delivery.Verified;
         states[file] = "Output verified";
+        if (Item == file) Status = states[file];
     }
 
     private bool HasOutstandingJob(OrderItem file) =>
@@ -119,25 +122,10 @@ public sealed partial class Workspace
         }
         Order = o;
         if (action == "Select") return;
-        if (action == "Print")
-        {
-            if (!CanPrint)
-                Item = o.Items.FirstOrDefault(f => !verified.Contains(f) && !frozen.ContainsKey(f) && !busy.Contains(f)) ?? Item;
-            if (CanPrint) PrintCommand.Execute(null);
-            else Status = "Select a draft file and printer, then review the settings.";
-            return;
-        }
         if (o.Items.Any(busy.Contains)) throw new InvalidOperationException("Wait for dispatch to finish.");
-        if (action == "Ready")
-        {
-            if (o.Items.Any(f => !frozen.ContainsKey(f) && !verified.Contains(f)))
-                throw new InvalidOperationException("Print and verify every file first.");
-            if (!confirm($"Have you checked all printed pages for {o.Label}?")) return;
-            foreach (var file in o.Items.Where(f => !verified.Contains(f))) Verify(file);
-        }
         if (action == "Received")
         {
-            if (State(o) != "Ready") throw new InvalidOperationException("Verify output and mark Ready before collection.");
+            if (State(o) != "Ready") throw new InvalidOperationException("Verify each file in Recovery before collection.");
             collected.Add(o.OrderId);
         }
         if (action == "Skip")

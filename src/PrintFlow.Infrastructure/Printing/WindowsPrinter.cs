@@ -29,7 +29,7 @@ public sealed class WindowsPrinter(ICapabilityParser parser) : IPrinter
         using var xml = queue.GetPrintCapabilitiesAsXml();
         var caps = parser.Parse(xml);
         return new(printer, caps, TicketSettings.Read(defaults),
-            !(queue.IsPaused || queue.IsOffline || queue.IsInError || queue.IsPendingDeletion), queue.QueueDriver.Name);
+            !(queue.IsPaused || queue.IsOffline || queue.IsInError || queue.IsPendingDeletion), queue.QueueDriver.Name, queue.QueuePort?.Name);
     }
     public void Submit(PrintJobRecord frozen, QueueDetails snapshot, Action validated)
     {

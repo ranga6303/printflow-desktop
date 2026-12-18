@@ -226,6 +226,7 @@ public sealed partial class Workspace
                         journal.Remove(record.Id);
                         throw new IOException("Could not save order status.");
                     }
+                    dispatchErrors.Remove(file);
                     frozen.Add(file, record);
                     if (recoverySources.Remove(file, out var old)) journal.Remove(old.Id);
                     deliveries[file] = Delivery.Sending;
@@ -259,6 +260,7 @@ public sealed partial class Workspace
                 deliveries[file] = Delivery.NeedsAttention;
                 Report(file, "FAILED");
             }
+            else dispatchErrors.Add(file);
             states[file] = Status = (frozen.ContainsKey(file) ? "Check output · " : "") + e.Message;
         }
         finally { EndValidation(file); busy.Remove(file); Estimate(); UpdateActivity(); }

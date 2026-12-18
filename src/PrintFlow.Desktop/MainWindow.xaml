@@ -10,6 +10,43 @@
   <BooleanToVisibilityConverter x:Key="Visible"/>
   <SolidColorBrush x:Key="Line" Color="#DBE4E4"/>
   <SolidColorBrush x:Key="Accent" Color="#007561"/>
+  <Style x:Key="StatusSurface" TargetType="Border">
+   <Setter Property="CornerRadius" Value="8"/>
+   <Setter Property="Background" Value="White"/>
+   <Setter Property="BorderThickness" Value="3,0,0,0"/>
+   <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+   <Style.Triggers>
+    <DataTrigger Binding="{Binding State}" Value="Printing">
+     <Setter Property="Background" Value="#FFF8E6"/><Setter Property="BorderBrush" Value="#D97706"/>
+    </DataTrigger>
+    <DataTrigger Binding="{Binding State}" Value="Sent">
+     <Setter Property="Background" Value="#FFF8E6"/><Setter Property="BorderBrush" Value="#D97706"/>
+    </DataTrigger>
+    <DataTrigger Binding="{Binding State}" Value="Needs attention">
+     <Setter Property="Background" Value="#FEF2F2"/><Setter Property="BorderBrush" Value="#DC2626"/>
+    </DataTrigger>
+    <DataTrigger Binding="{Binding State}" Value="Ready">
+     <Setter Property="Background" Value="#ECFDF5"/><Setter Property="BorderBrush" Value="#059669"/>
+    </DataTrigger>
+    <DataTrigger Binding="{Binding State}" Value="Done">
+     <Setter Property="Background" Value="#ECFDF5"/><Setter Property="BorderBrush" Value="#059669"/>
+    </DataTrigger>
+   </Style.Triggers>
+  </Style>
+  <DataTemplate x:Key="StatusLabel">
+   <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+    <TextBlock Text="✓ " Foreground="#047857" FontSize="15" FontWeight="Bold">
+     <TextBlock.Style><Style TargetType="TextBlock">
+      <Setter Property="Visibility" Value="Collapsed"/>
+      <Style.Triggers>
+       <DataTrigger Binding="{Binding State}" Value="Done"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+       <DataTrigger Binding="{Binding State}" Value="Ready"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+      </Style.Triggers>
+     </Style></TextBlock.Style>
+    </TextBlock>
+    <TextBlock Text="{Binding State}" VerticalAlignment="Center" FontSize="13" FontWeight="SemiBold"/>
+   </StackPanel>
+  </DataTemplate>
   <Style TargetType="Button">
    <Setter Property="Background" Value="White"/><Setter Property="Foreground" Value="#203F43"/>
    <Setter Property="BorderBrush" Value="#CDDADA"/><Setter Property="Padding" Value="12,8"/>
@@ -167,7 +204,10 @@
        <ItemsControl.ItemTemplate><DataTemplate>
         <Border CornerRadius="14" Padding="11,6" Background="White" BorderThickness="1" BorderBrush="{StaticResource Line}" Margin="2">
          <StackPanel Orientation="Horizontal"><Ellipse Width="8" Height="8" Fill="{Binding Color}" Margin="0,0,7,0"/>
-          <TextBlock Text="{Binding Label}" FontSize="12" FontWeight="SemiBold"/></StackPanel>
+          <TextBlock Text="{Binding Label}" FontSize="12" FontWeight="SemiBold"/>
+          <Border Background="#EDF3F3" CornerRadius="5" Padding="5,1" Margin="6,0,0,0">
+           <TextBlock Text="{Binding Monitor}" Foreground="#39585A" FontSize="11"/>
+          </Border></StackPanel>
         </Border>
        </DataTemplate></ItemsControl.ItemTemplate>
       </ItemsControl>
@@ -202,12 +242,13 @@
          <ScrollViewer VerticalScrollBarVisibility="Auto">
           <ItemsControl ItemsSource="{Binding Cards}">
            <ItemsControl.ItemTemplate><DataTemplate>
-            <Border Padding="10" BorderThickness="1" CornerRadius="11" Margin="0,0,3,8">
+            <Border CornerRadius="10" Margin="0,0,3,8">
              <Border.Style><Style TargetType="Border"><Setter Property="BorderBrush" Value="{StaticResource Line}"/>
               <Style.Triggers><DataTrigger Binding="{Binding Selected}" Value="True">
-               <Setter Property="Background" Value="#EFFBF7"/><Setter Property="BorderBrush" Value="#009979"/>
+               <Setter Property="BorderThickness" Value="2"/><Setter Property="BorderBrush" Value="#007561"/>
               </DataTrigger></Style.Triggers>
              </Style></Border.Style>
+             <Border Style="{StaticResource StatusSurface}" Padding="9">
              <StackPanel>
               <Button Tag="Select" Click="Pick" HorizontalContentAlignment="Stretch" Background="Transparent" BorderBrush="Transparent" Padding="0" Margin="0">
                <StackPanel><DockPanel>
@@ -222,17 +263,16 @@
                </Border>
                <StackPanel Orientation="Horizontal" Margin="0,3,0,6">
                 <TextBlock Text="{Binding CountLabel}" Foreground="#53696E" FontSize="13"/>
-                <TextBlock Margin="6,0,0,0" Text="{Binding State}" FontSize="13"/>
+                <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource StatusLabel}"/>
                </StackPanel></StackPanel>
               </Button>
               <WrapPanel>
-               <Button Content="Print" Tag="Print" Click="Pick" Style="{StaticResource Small}" />
-               <Button Content="Ready" Tag="Ready" Click="Pick" Style="{StaticResource Small}" />
                <Button Content="Received" Tag="Received" Click="Pick" Style="{StaticResource Small}" />
                <Button Content="Skip" Tag="Skip" Click="Pick" Style="{StaticResource Small}" />
                <Button Content="Delete" Tag="Delete" Click="Pick" Style="{StaticResource Small}" Foreground="#AC362B"/>
               </WrapPanel>
              </StackPanel>
+             </Border>
             </Border>
            </DataTemplate></ItemsControl.ItemTemplate>
           </ItemsControl>
@@ -241,20 +281,23 @@
           <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Click="Pin" Content="Save to Forms" Visibility="{Binding CanPin,Converter={StaticResource Visible}}"/>
           <TextBlock FontWeight="SemiBold" FontSize="16" Text="{Binding Order.Label, TargetNullValue=Files, FallbackValue=Files}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
          </DockPanel>
-         <ListBox Grid.Row="2" ItemsSource="{Binding Order.Items}" SelectedItem="{Binding Item}" BorderThickness="0"
+         <ListBox Grid.Row="2" ItemsSource="{Binding Files}" SelectedItem="{Binding SelectedFile, Mode=TwoWay}" BorderThickness="0"
           Background="White" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
           <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem">
            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
-            <Border x:Name="Row" Background="#F6F8F8" CornerRadius="8" Padding="9,6" Margin="0,2">
-             <ContentPresenter/>
+            <Border x:Name="Row" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="10" Margin="0,2">
+             <Border Style="{StaticResource StatusSurface}" Padding="9,6"><ContentPresenter/></Border>
             </Border>
-            <ControlTemplate.Triggers><Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="Background" Value="#DDF5ED"/></Trigger></ControlTemplate.Triggers>
+            <ControlTemplate.Triggers><Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="BorderBrush" Value="#007561"/><Setter TargetName="Row" Property="BorderThickness" Value="2"/></Trigger></ControlTemplate.Triggers>
            </ControlTemplate></Setter.Value></Setter>
           </Style></ListBox.ItemContainerStyle>
-          <ListBox.ItemTemplate><DataTemplate><StackPanel>
-           <TextBlock FontWeight="SemiBold" Text="{Binding FileName}" TextTrimming="CharacterEllipsis" ToolTip="{Binding FileName}"/>
-           <TextBlock Text="{Binding Description}" Style="{StaticResource Hint}"/>
-          </StackPanel></DataTemplate></ListBox.ItemTemplate>
+          <ListBox.ItemTemplate><DataTemplate><DockPanel>
+           <ContentPresenter DockPanel.Dock="Right" Content="{Binding}" ContentTemplate="{StaticResource StatusLabel}"/>
+           <StackPanel>
+            <TextBlock FontWeight="SemiBold" Text="{Binding File.FileName}" TextTrimming="CharacterEllipsis" ToolTip="{Binding File.FileName}"/>
+            <TextBlock Text="{Binding File.Description}" Style="{StaticResource Hint}"/>
+           </StackPanel>
+          </DockPanel></DataTemplate></ListBox.ItemTemplate>
          </ListBox>
         </Grid>
        </DockPanel>
